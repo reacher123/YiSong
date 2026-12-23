@@ -1,0 +1,687 @@
+﻿using System.Collections.Generic;
+using System.Reflection.Emit;
+using System;
+using UnityEngine;
+using GlobalEnums;
+using HarmonyLib;
+
+namespace NineWeave {
+    public sealed partial class Mod {
+        long bonusHeal,drainCooldown,magnetTick;
+        float reviveAt;
+        bool kicked;
+        static Mod Active(HeroController h){
+            var p=live;
+            return p&&p.enabledMode&&!p.probe&&p.r.Native!=null&&h&&h==HeroController.UnsafeInstance&&p.player==PlayerData.instance&&p.player!=null&&Playing(GameManager.UnsafeInstance)?p:null;
+        }
+        // Only combat trigger states. Never override HeroController.CanBeGrabbed globally.
+        HealthManager lastCatch,overlapCounter;
+        long overlapUntil;
+        GameObject lastCatcher;
+        long catchEnd;
+        // The moving sword is a child of Lace. Detached lace_circle_slash effects are magic.
+        static bool LaceRisingBlade(GameObject source){
+            if(!source||source.name!="Circle Slash Mutli")return false;
+            var owner=source.GetComponentInParent<HealthManager>();
+            if(!owner||(owner.name!="Lace Boss2 New"&&owner.name!="Lost Lace Boss"))return false;
+            foreach(var f in owner.GetComponents<PlayMakerFSM>())
+                if(f.FsmName=="Control")return f.ActiveStateName=="J Slash Multi"||f.ActiveStateName=="Downstab"||f.ActiveStateName=="J Slash 1"||f.ActiveStateName=="J Slash 2"||f.ActiveStateName=="J Slash 3";
+            return false;
+        }
+        static bool BreakState(HutongGames.PlayMaker.FsmState entry,bool grab=false){
+            if(entry==null||entry.Fsm==null)return false;
+            var h=HeroController.UnsafeInstance;var p=Active(h);
+            if(!p||!Progress.Campaign||p.r.Native==null||!entry.Fsm.GameObject||
+                !p.r.Native.Campaign||h.controlReqlinquished||h.cState.swimming||h.cState.dead||
+                h.cState.transitioning||h.cState.isCaptured||h.cState.hazardDeath||h.cState.isPaused)return false;
+            long now=p.clock.ElapsedMilliseconds;
+            var obj=entry.Fsm.GameObject;string room=obj.scene.name,state=entry.Name;
+            if(!obj.scene.IsValid())return false;
+            string boss=null;
+            bool bladeTrigger=state=="Start Hit?"&&(obj.name=="MultiHit"||obj.name=="MultiHit Air");
+            bool tendril=state=="Hit"&&obj.transform.parent&&obj.transform.parent.name.StartsWith("Lost_Lace_Wake_Tendrils",StringComparison.Ordinal);
+            bool cross=state=="Grab Start"&&obj.name.StartsWith("lost_lace_cross_slash_catcher",StringComparison.Ordinal);
+            if((tendril||cross)&&UnityEngine.SceneManagement.SceneManager.GetActiveScene().name=="Abyss_Cocoon")room="Abyss_Cocoon";
+            if(room=="Cradle_03"&&state=="Catch Hero"&&obj.name.StartsWith("Silk Boss WebStrand"))boss="Silk Boss";
+            else if(room=="Bay_Cave_10"&&((entry.Fsm.Name=="Grab Notify"&&state=="Grab Notify")||(obj.name=="Grab Cutscene Control"&&state=="Catch Effect")))boss="Blue Angel";
+
+            else if((room=="Bone_East_12"||room=="Song_Tower_01"||room=="Abyss_Cocoon")&&
+                    ((state=="Start Hit?"&&!bladeTrigger)||cross))
+                boss=room=="Bone_East_12"?"Lace Boss1":room=="Song_Tower_01"?"Lace Boss2 New":"Lost Lace Boss";
+            // Multi-wounders perform the capture before HeroController.TakeDamage.
+            // Require their actual cancel and parry branches, never match arbitrary Hit states.
+            bool multi=state=="Hit"&&Array.Exists(entry.Transitions,t=>t.EventName=="PARRIED")&&
+                Array.Exists(entry.Transitions,t=>t.EventName=="CANCEL");
+            bool direct=state=="Collide To Multihit"||state=="Start Hit?"||state=="Stab Thru"||state=="Pre Grab Check"||state=="Grab Check"&&entry.Fsm.Name=="Detect Grab"||state=="Grab"&&obj.name.StartsWith("Swamp Barnacle")||tendril||state=="Catch Hero 1"||state=="Grab Start";
+            if(boss==null&&!grab&&!multi&&!direct)return false;
+            // Cancel a combat capture without turning an aerial dash into a counter.
+            if(p.fight.SealDash(now)||DashProtected(h))return true;
+            // A zero-damage sword trigger starts a multi-hit sequence before TakeDamage.
+            // Let a physical parry cancel that sequence, but never convert a body catcher.
+            var fighter=obj.GetComponentInParent<HealthManager>();
+            bool laceSword=fighter&&(fighter.name=="Lace Boss2 New"||fighter.name=="Lost Lace Boss"||fighter.name=="Lace Boss1")&&
+                 (bladeTrigger||LaceRisingBlade(obj)||(multi&&(obj.name=="Combo Slash BodyCatcher"||obj.name=="Charge Hit"||obj.name=="Downstab Hit"||obj.name=="Combo Slash 1"||
+                  obj.name=="Combo Slash 2"||obj.name=="MultiHit"||obj.name=="MultiHit Air"))||state=="Collide To Multihit");
+            if(laceSword&&!p.r.Counter){
+                p.ReleaseBeforeImpact(h,now);
+                if(!p.r.Counter&&now>=p.r.GuardUntil&&Keys.Down(KeyConfig.Guard.Value)&&Control(h)&&
+                   !p.fight.Casting&&!p.drinking&&!p.bow.Aiming&&!MovingSkill(h)&&!p.atBench)
+                    p.fight.StartGuard(h,p.r,p.link,now);
+                if(!p.r.Counter&&now>=p.r.GuardStart&&now<p.r.GuardUntil&&
+                   (!h.cState.onGround||FrontGuard(h,obj,obj.GetComponent<Collider2D>()))){
+                    int hit=1;
+                    if(!Deflect(h,obj,ref hit,HazardType.ENEMY,DamagePropertyFlags.None))return true;
+                }
+                if(!p.r.Counter&&now<p.physicalGraceUntil)return true;
+            }
+            if(now<p.counterGraceUntil&&(!p.r.Counter||!h.cState.onGround))return true;
+            if(!p.r.Skill(12)||!h.cState.onGround)return false;
+            var target=obj.GetComponentInParent<HealthManager>();
+            string ownerName=boss??(tendril?"Lost Lace Boss":null);
+            if(ownerName!=null&&(!target||target.name!=ownerName)){
+                target=null;
+                foreach(var enemy in UnityEngine.Object.FindObjectsByType<HealthManager>(FindObjectsSortMode.None)){
+                    if(enemy&&enemy.gameObject.scene.name==room&&enemy.name==ownerName&&!enemy.isDead&&enemy.hp>0){target=enemy;break;}
+                }
+                if(!target&&boss!=null)return false;
+            }
+            if(target&&(target.isDead||target.hp<=0||!target.isActiveAndEnabled))return false;
+            if(!target&&!grab&&!direct&&!obj.GetComponentInParent<EnemyBullet>())return false;
+            if(!target&&state=="Catch Hero 1"&&!obj.GetComponentInParent<DamageHero>())return false;
+            if(now<p.catchEnd&&(p.lastCatcher==obj||(target&&target==p.lastCatch)))return true;
+            // A body collider can resolve earlier in the same physics step as its catcher.
+            // Preserve the successful counter without awarding qi or injury twice.
+            if(target&&target==p.overlapCounter&&now<p.overlapUntil){
+                p.lastCatcher=obj;p.lastCatch=target;p.catchEnd=p.overlapUntil;p.overlapUntil=0;
+                if(boss!=null)p.StartCoroutine(StunAfterGrab(target,boss=="Blue Angel",boss.Contains("Lace"),target.transform.position.y));
+                return true;
+            }
+            p.ReleaseBeforeImpact(h,now);
+            if(!p.r.Counter||now<p.r.GuardStart||now>=p.r.GuardUntil)
+                return now<p.counterGraceUntil;
+            if(!h.CanTakeDamage())return false;
+            double debt=p.r.Transfer;if(!p.r.Block(now,true,1))return false;
+            p.BeginGuardRecoil(h,obj);p.guardStop=now+Rules.CounterStopMs;p.counterGraceUntil=p.contactGraceUntil=now+KeyConfig.CounterProtectionMs;
+            p.fight.actions.Pose(h,"蓄力反击",now,520);
+            if(p.fight.actions.Sound!=null)p.fight.actions.Sound("无量成功",h);
+            p.lastCatch=target;p.lastCatcher=obj;p.catchEnd=now+Rules.CounterStopMs;
+#if !GAMEPLAY_ONLY
+            p.media.GuardContact(h,obj,true,false);
+#endif
+            if(target)p.CounterHit(h,target.gameObject,false,now,debt,boss!=null);
+            if(boss==null){
+                p.Logger.LogInfo("无量化解抓取 "+room+" "+obj.name+" "+entry.Fsm.Name+"/"+state+" 来源="+(target?target.name:"独立捕获体"));
+                return true;
+            }
+            // Finish the catcher's cancel transition before sending the stun. A synchronous
+            // CANCEL on the same FSM would otherwise replace Stun Start.
+            p.StartCoroutine(StunAfterGrab(target,boss=="Blue Angel",boss.Contains("Lace"),target.transform.position.y));
+            p.Logger.LogInfo("无量化解投技 "+room+" "+state+" "+boss);
+            return true;
+        }
+        static System.Collections.IEnumerator StunAfterGrab(HealthManager target,bool angel,bool lace,float initialY){
+            yield return null;
+            if(!target||target.isDead||!target.isActiveAndEnabled||target.hp<=0||
+                target.gameObject.scene!=UnityEngine.SceneManagement.SceneManager.GetActiveScene())yield break;
+            PlayMakerFSM control=null;
+            foreach(var f in target.GetComponents<PlayMakerFSM>())if(f.FsmName=="Control"){control=f;break;}
+            if(angel&&control){
+                // The three lens attacks are separate actors. Stop their collision windows.
+                foreach(var lens in UnityEngine.Object.FindObjectsByType<PlayMakerFSM>(FindObjectsSortMode.None)){
+                    if(lens.gameObject.scene==target.gameObject.scene&&lens.name.StartsWith("Angel_Lense_Grab")&&
+                       lens.FsmName=="Control"&&lens.ActiveStateName!="Dormant")lens.SetState("Dormant");
+                }
+                var body=target.GetComponent<Rigidbody2D>();
+                var center=new Vector3(35f,17.28f,target.transform.position.z);
+                target.transform.position=center;
+                if(body){body.position=center;body.linearVelocity=Vector2.zero;}
+                var mesh=target.GetComponent<MeshRenderer>();if(mesh)mesh.enabled=true;
+                Physics2D.SyncTransforms();
+            }
+            // Stun skips Slash Slam. Retire the exact actor selected by CrossSlash Aim,
+            // including its warning animation, without activating the slam hitbox.
+            if(lace&&control&&(target.name=="Lace Boss1"||target.name=="Lace Boss2 New")){
+                foreach(var slot in control.FsmVariables.GameObjectVariables)
+                    if((slot.Name=="CrossSlash Obj"||slot.Name=="CrossSlash Energy")&&slot.Value&&slot.Value!=target.gameObject)
+                        slot.Value.SetActive(false);
+                var collider=target.GetComponent<Collider2D>();if(collider)collider.enabled=true;
+                target.hasSpecialDeath=false;
+            }
+            var rb=lace?target.GetComponent<Rigidbody2D>():null;
+            if(rb&&rb.bodyType==RigidbodyType2D.Kinematic)rb.bodyType=RigidbodyType2D.Dynamic;
+            if(rb)rb.linearVelocity=Vector2.zero;
+            // Use the native direct transition. Never synthesize a hit or touch stun thresholds.
+            PlayMakerFSM stun=null;
+            foreach(var f in target.GetComponents<PlayMakerFSM>())if(f.FsmName=="Stun Control"){stun=f;break;}
+            if(stun){
+                foreach(string key in new[]{"Hits Total","Combo Counter","Stun Damage"}){
+                    var value=stun.FsmVariables.FindFsmFloat(key);
+                    if(value!=null)value.Value=0f;
+                }
+                if(stun.isActiveAndEnabled&&stun.Fsm.GetState("Stun")!=null&&
+                    !stun.ActiveStateName.StartsWith("Stun")&&(!control||!control.ActiveStateName.StartsWith("Stun")))
+                    stun.SendEvent("STUN CONTROL FORCE STUN");
+            }
+            // Silk Boss accepts global STUN via Stun Type instead of Stun Start.
+            if(control&&control.isActiveAndEnabled&&target.name=="Silk Boss"&&
+               !control.ActiveStateName.Contains("Stun")&&control.Fsm.GetState("Stun Type")!=null)
+                control.SendEvent("STUN");
+            if(control&&control.isActiveAndEnabled&&!control.ActiveStateName.StartsWith("Stun")&&
+               control.Fsm.GetState("Stun Start")!=null)control.SetState("Stun Start");
+            if(!lace||!control)yield break;
+            var sprite=target.GetComponent<MeshRenderer>();
+            if(sprite)sprite.enabled=true;
+            if(!rb)yield break;
+            // Constrain only the forced airborne recoil, never a subsequent jump or phase.
+            float end=Time.time+1.25f;
+            while(rb&&control&&control.isActiveAndEnabled&&target&&!target.isDead&&target.hp>0&&Time.time<end&&
+                  target.gameObject.scene==UnityEngine.SceneManagement.SceneManager.GetActiveScene()){
+                string state=control.ActiveStateName;
+                if(!state.StartsWith("Stun"))yield break;
+                if(sprite&&!sprite.enabled)sprite.enabled=true;
+                if(state!="Stun Start"&&state!="Stun Air")yield break;
+                rb.simulated=true;
+                if(rb.bodyType==RigidbodyType2D.Kinematic)rb.bodyType=RigidbodyType2D.Dynamic;
+                if(rb.gravityScale<=0)rb.gravityScale=1;
+                var speed=rb.linearVelocity;
+                speed.x=Mathf.Clamp(speed.x,-9,9);
+                speed.y=Mathf.Min(speed.y,rb.position.y>initialY+2f?-4f:8f);
+                rb.linearVelocity=speed;
+                yield return new WaitForFixedUpdate();
+            }
+        }
+        static bool GrabCheck(HutongGames.PlayMaker.Actions.CanHeroBeGrabbed __instance){
+            if(__instance.cannotTakeDmgEvent==null||!BreakState(__instance.State,true))return true;
+            __instance.Fsm.Event(__instance.eventTarget,__instance.cannotTakeDmgEvent);__instance.Finish();return false;
+        }
+        static bool GrabCheckV2(HutongGames.PlayMaker.Actions.CanHeroBeGrabbedV2 __instance){
+            if(__instance.Fsm.Name=="Grab Notify"||__instance.cannotTakeDmgEvent==null||!BreakState(__instance.State,true))return true;
+            __instance.Fsm.Event(__instance.eventTarget,__instance.cannotTakeDmgEvent);__instance.Finish();return false;
+        }
+        static bool GrabSubroutine(HutongGames.PlayMaker.Actions.RunFSM __instance){
+            string key=__instance.State.Name;
+            if((key!="Pre Grab Check"&&key!="Grab Check"&&key!="Grab"&&key!="Catch Hero 1"&&key!="Grab Start")||!Array.Exists(__instance.State.Transitions,t=>t.EventName=="CANCEL")||
+               !BreakState(__instance.State))return true;
+            __instance.Fsm.Event("CANCEL");__instance.Finish();return false;
+        }
+        // Multi-wounders call the hero before their later damage check.
+        static bool BeforeMultiHit(HutongGames.PlayMaker.FsmState __instance){
+            var entry=__instance;
+            if(entry==null||entry.Name!="Hit"||!Array.Exists(entry.Transitions,t=>t.EventName=="PARRIED")||
+               !Array.Exists(entry.Transitions,t=>t.EventName=="CANCEL")||!BreakState(entry))return true;
+            __instance.Fsm.Event("CANCEL");return false;
+        }
+        static bool CombatCatch(HutongGames.PlayMaker.Actions.CanHeroTakeDamage __instance){
+            if(__instance.cannotTakeDmgEvent==null||!BreakState(__instance.State))return true;
+            __instance.Fsm.Event(__instance.eventTarget,__instance.cannotTakeDmgEvent);__instance.Finish();return false;
+        }
+        // A strand can keep executing its notification actions in the same FSM tick as CANCEL.
+        static bool AllowStrandSignal(HutongGames.PlayMaker.FsmStateAction action){
+            if(!live||!live.enabledMode||action.State==null||action.State.Name!="Catch Hero"||!action.Owner||
+               action.Owner.scene.name!="Cradle_03"||!action.Owner.name.StartsWith("Silk Boss WebStrand",StringComparison.Ordinal)||
+               live.clock.ElapsedMilliseconds>=live.catchEnd||!live.lastCatch||live.lastCatch.name!="Silk Boss"||
+               live.lastCatch.gameObject.scene!=action.Owner.scene)return true;
+            live.Logger.LogInfo("无量取消丝线后续 "+action.GetType().Name);
+            action.Finish();return false;
+        }
+        static bool StrandEntry(HutongGames.PlayMaker.Actions.SendEventByName __instance){
+            return AllowStrandSignal(__instance);
+        }
+        int stoppedLensScene;
+        float stoppedLensUntil;
+        static bool CatchEntry(HutongGames.PlayMaker.Actions.SendEventToRegister __instance){
+            if(!AllowStrandSignal(__instance))return false;
+            // Stop HORNET CAUGHT itself, before the sequence queues the delayed camera grab.
+            if(__instance.State.Name!="Grab Notify"||__instance.Fsm.Name!="Grab Notify"||
+               !__instance.Owner||__instance.Owner.scene.name!="Bay_Cave_10")return true;
+            // Several lenses may notify in the same physics tick, after Block consumes the guard.
+            if(!live||live.stoppedLensScene!=__instance.Owner.scene.handle||Time.time>=live.stoppedLensUntil){
+                if(!BreakState(__instance.State))return true;
+                live.stoppedLensScene=__instance.Owner.scene.handle;
+                live.stoppedLensUntil=Time.time+2.5f;
+            }
+            live.Logger.LogInfo("取消镜头捕获 "+__instance.Owner.transform.position);
+            __instance.Finish();return false;
+        }
+        static void CancelBinding(HeroController __instance){
+#if !GAMEPLAY_ONLY
+            var p=Active(__instance);if(p)p.media.StopPreparation();
+#endif
+        }
+#if !GAMEPLAY_ONLY
+        static void HeroClip(AudioSource output,AudioClip clip,float volume){
+            var p=live;
+            if(p&&p.enabledMode&&!p.probe&&(p.media.Replaced(clip)||ActorAudio.Weak(clip))){SkippedHeroClips++;return;}
+            output.PlayOneShot(clip,volume*WorldGain());
+        }
+        static void HeroClipDefault(AudioSource output,AudioClip clip){HeroClip(output,clip,1);}
+        static bool HeroSpeech(RandomAudioClipTable __0){
+            var p=live;
+            if(!p||!p.enabledMode||p.probe||p.media==null||!__0)return true;
+            string n=__0.name.ToLowerInvariant();
+            string cue=n.Contains("hurt")||n.Contains("weak")?"虚弱语音":
+                n.Contains("sigh")?"叹息":n.Contains("question")?"疑问":n.Contains("think")?"思索":"应答";
+            return !p.media.Speak(cue);
+        }
+        static GameObject JumpVisual(GameObject template,Transform parent,Vector3 position){
+            var h=HeroController.UnsafeInstance;
+            var p=Active(h);
+            if(p&&p.media.AirJumpFx(h))return null;
+            return ObjectPoolExtensions.Spawn(template,parent,position);
+        }
+        static GameObject HazardVisual(GameObject template){
+            var obj=ObjectPoolExtensions.Spawn(template);
+            if(obj&&live&&live.enabledMode&&!live.probe)live.StartCoroutine(live.ConcealHazard(obj));
+            return obj;
+        }
+        System.Collections.IEnumerator ConcealHazard(GameObject obj){
+            var parts=new Dictionary<Renderer,bool>();
+            foreach(var renderer in obj.GetComponentsInChildren<Renderer>(true))
+                if(renderer is MeshRenderer||renderer is SpriteRenderer)parts[renderer]=renderer.forceRenderingOff;
+            try{
+                while(obj&&obj.activeInHierarchy&&enabledMode){
+                    foreach(var r in parts.Keys)if(r)r.forceRenderingOff=true;
+                    yield return null;
+                }
+            }finally{foreach(var pair in parts)if(pair.Key)pair.Key.forceRenderingOff=pair.Value;}
+        }
+        static IEnumerable<CodeInstruction> HeroClipCalls(IEnumerable<CodeInstruction> instructions,System.Reflection.MethodBase __originalMethod){
+            var hazard=__originalMethod.DeclaringType.Name.StartsWith("<DieFromHazard>");
+            var jumpSpawn=__originalMethod.Name=="DoDoubleJump"?AccessTools.Method(typeof(ObjectPoolExtensions),"Spawn",new[]{typeof(GameObject),typeof(Transform),typeof(Vector3)}):null;
+            var single=AccessTools.Method(typeof(AudioSource),"PlayOneShot",new[]{typeof(AudioClip)});
+            var one=AccessTools.Method(typeof(AudioSource),"PlayOneShot",new[]{typeof(AudioClip),typeof(float)});
+            foreach(var ins in instructions){
+                var call=ins.operand as System.Reflection.MethodInfo;
+                if(hazard&&call!=null&&call.DeclaringType==typeof(ObjectPoolExtensions)&&call.Name=="Spawn"&&call.ReturnType==typeof(GameObject)&&call.GetParameters().Length==1&&call.GetParameters()[0].ParameterType==typeof(GameObject)){
+                    ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"HazardVisual");
+                }
+                else if(jumpSpawn!=null&&ins.Calls(jumpSpawn)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"JumpVisual");}
+                else if(ins.Calls(single)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"HeroClipDefault");}
+                else if(ins.Calls(one)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"HeroClip");}
+                yield return ins;
+            }
+        }
+        static bool BindSound(HutongGames.PlayMaker.FsmStateAction __instance){
+            var fsm=__instance.Fsm;
+            if(fsm!=null&&fsm.GameObject&&fsm.GameObject.name=="Weakness Scene"&&live&&live.enabledMode&&!live.probe){
+                string kind=__instance.GetType().Name;
+                if(kind=="PlayRandomAudioClipTable"||kind=="PlayAudioEventRandom"){
+                    live.media.Speak("虚弱语音");__instance.Finish();return false;
+                }
+            }
+            if(fsm==null||fsm.Name!="Bind"||!__instance.Owner)return true;
+            var h=HeroController.UnsafeInstance;
+            var p=Active(h);
+            if(!p||!p.media.HasMedicine||__instance.Owner.GetComponentInParent<HeroController>()!=h||
+                h.cState.isInCutsceneMovement||h.cState.isCaptured)return true;
+            switch(__instance.State.Name){
+                case "Bind Ground":case "Bind Air":case "Binding":case "Bind Burst":
+                case "Bind Start":case "Check Grounded":case "Remove Silk?":
+                    p.media.ReplaceBinding(h);__instance.Finish();return false;
+                default:return true;
+            }
+        }
+#endif
+#if !GAMEPLAY_ONLY
+        // Preserve ReceiveHitEffect, damage callbacks, stagger and enemy flashes.
+        // The profile section alone spawns Silk's blood, DamageSounds and flings.
+        public static int DirectRoutes,SkippedDirect;
+        static bool ReplaceDirect(HitInstance hit){
+            if(Fight.ownHits<=0||!hit.IsHeroDamage)return false;
+            var h=HeroController.UnsafeInstance;
+            var p=Active(h);
+            if(!p||hit.Source!=h.gameObject||!p.media.IsReplaced)return false;
+            SkippedDirect++;
+            return true;
+        }
+        static AudioSource DirectAt(ref AudioEvent cue,Vector3 at,Action done,HitInstance hit){
+            return ReplaceDirect(hit)?null:cue.SpawnAndPlayOneShot(at,done);
+        }
+        static AudioSource DirectPrefab(ref AudioEvent cue,AudioSource prefab,Vector3 at,Action done,HitInstance hit){
+            return ReplaceDirect(hit)?null:cue.SpawnAndPlayOneShot(prefab,at,done);
+        }
+        // Patch only direct one-shots inside these receivers. Keep the hit event,
+        // sprite flash, AI reactions, death audio and every unrelated AudioEvent.
+        static IEnumerable<CodeInstruction> DirectHitCalls(IEnumerable<CodeInstruction> instructions){
+            var at=AccessTools.Method(typeof(AudioEvent),"SpawnAndPlayOneShot",new[]{typeof(Vector3),typeof(Action)});
+            var prefab=AccessTools.Method(typeof(AudioEvent),"SpawnAndPlayOneShot",new[]{typeof(AudioSource),typeof(Vector3),typeof(Action)});
+            foreach(var ins in instructions){
+                if(ins.Calls(at)||ins.Calls(prefab)){
+                    var arg=new CodeInstruction(OpCodes.Ldarg_1);
+                    arg.labels.AddRange(ins.labels);ins.labels.Clear();
+                    yield return arg;
+                    ins.operand=AccessTools.Method(typeof(Mod),ins.Calls(at)?"DirectAt":"DirectPrefab");
+                }
+                yield return ins;
+            }
+        }
+        void InstallDirectHitAudio(){
+            foreach(var type in new[]{typeof(EnemyHitEffectsBasic),typeof(EnemyHitEffectsRegular),
+                typeof(EnemyHitEffectsArmoured),typeof(EnemyHitEffectsGhost),typeof(EnemyHitEffectsBlackKnight),
+                typeof(EnemyHitEffectsShade),typeof(InfectedEnemyEffects)}){
+                var args=type==typeof(EnemyHitEffectsBasic)||type==typeof(EnemyHitEffectsRegular)?
+                    new[]{typeof(HitInstance),typeof(Vector2)}:new[]{typeof(HitInstance)};
+                var receive=AccessTools.DeclaredMethod(type,"ReceiveHitEffect",args);
+                if(receive==null){Logger.LogWarning("受击声音入口缺失 "+type.Name);continue;}
+                patch.Patch(receive,transpiler:new HarmonyMethod(typeof(Mod),"DirectHitCalls"));
+                DirectRoutes++;
+            }
+            Logger.LogInfo("直接受击声音路由 "+DirectRoutes);
+        }
+        public static int SkippedProfiles,SkippedSounds,SkippedSlashes;
+        static void BeforeImpact(HitInstance __0,ref GameObject ___slashImpactPrefab,out GameObject __state){
+            __state=null;
+            if(Fight.ownHits==0||!__0.IsHeroDamage||!___slashImpactPrefab)return;
+            var h=HeroController.UnsafeInstance;var p=Active(h);
+            if(!p||__0.Source!=h.gameObject||!p.media.IsReplaced)return;
+            __state=___slashImpactPrefab;___slashImpactPrefab=null;SkippedSlashes++;
+        }
+        static void AfterImpact(ref GameObject ___slashImpactPrefab,GameObject __state){
+            if(__state)___slashImpactPrefab=__state;
+        }
+        static bool OriginalContact(object __instance,HitInstance __2){
+            if(Fight.ownHits==0||!__2.IsHeroDamage)return true;
+            var h=HeroController.UnsafeInstance;
+            var p=Active(h);
+            if(!p||__2.Source!=h.gameObject||!p.media.IsReplaced)return true;
+            SkippedProfiles++;
+            var sounds=AccessTools.Field(__instance.GetType(),"DamageSounds").GetValue(__instance) as Array;
+            if(sounds!=null&&sounds.Length>0)SkippedSounds++;
+            return false;
+        }
+#endif
+        static void MoreDrops(ref int smallGeoCount,ref int mediumGeoCount,ref int largeGeoCount,
+                              ref int largeSmoothGeoCount,ref int shellShardCount){
+            var p=Active(HeroController.UnsafeInstance);if(!p)return;
+            var r=p.r;
+            smallGeoCount=r.DropCount(0,smallGeoCount);
+            mediumGeoCount=r.DropCount(1,mediumGeoCount);
+            largeGeoCount=r.DropCount(2,largeGeoCount);
+            largeSmoothGeoCount=r.DropCount(3,largeSmoothGeoCount);
+            shellShardCount=r.DropCount(4,shellShardCount);
+        }
+        void Effects(){
+            patch.Patch(AccessTools.DeclaredMethod(typeof(HealthManager),"SpawnCurrency"),
+                prefix:new HarmonyMethod(typeof(Mod),"MoreDrops"));
+#if !GAMEPLAY_ONLY
+            patch.Patch(AccessTools.DeclaredMethod(typeof(HealthManager),"TakeDamage",new[]{typeof(HitInstance)}),
+                prefix:new HarmonyMethod(typeof(Mod),"BeforeImpact"),finalizer:new HarmonyMethod(typeof(Mod),"AfterImpact"));
+            InstallDirectHitAudio();
+            var section=AccessTools.Inner(typeof(EnemyHitEffectsProfile),"ProfileSection");
+            patch.Patch(AccessTools.DeclaredMethod(section,"SpawnEffects"),prefix:new HarmonyMethod(typeof(Mod),"OriginalContact"));
+            foreach(var name in new[]{"HutongGames.PlayMaker.Actions.PlayRandomAudioClipTable","HutongGames.PlayMaker.Actions.AudioPlaySimpleBool","HutongGames.PlayMaker.Actions.AudioPlayInState",
+                    "HutongGames.PlayMaker.Actions.AudioPlayerOneShotSingle","PlayAudioEventBase"}){
+                var type=AccessTools.TypeByName(name);
+                var onEnter=type==null?null:AccessTools.DeclaredMethod(type,"OnEnter");
+                if(onEnter!=null)patch.Patch(onEnter,prefix:new HarmonyMethod(typeof(Mod),"BindSound"));
+            }
+#endif
+            if(Progress.Campaign){
+                patch.Patch(AccessTools.Method(typeof(BlackThreadState),"HandleDamagerSpawn"),postfix:new HarmonyMethod(typeof(Mod),"RememberDamager"));
+                patch.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.CanHeroBeGrabbed),"OnEnter"),prefix:new HarmonyMethod(typeof(Mod),"GrabCheck"));
+                patch.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.CanHeroBeGrabbedV2),"OnEnter"),prefix:new HarmonyMethod(typeof(Mod),"GrabCheckV2"));
+                patch.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.RunFSM),"OnEnter"),prefix:new HarmonyMethod(typeof(Mod),"GrabSubroutine"));
+                patch.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.FsmState),"OnEnter"),prefix:new HarmonyMethod(typeof(Mod),"BeforeMultiHit"));
+                patch.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.CanHeroTakeDamage),"OnEnter"),prefix:new HarmonyMethod(typeof(Mod),"CombatCatch"));
+                patch.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.SendEventByName),"OnEnter"),prefix:new HarmonyMethod(typeof(Mod),"StrandEntry"));
+                patch.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.SendEventToRegister),"OnEnter"),prefix:new HarmonyMethod(typeof(Mod),"CatchEntry"));
+            }
+            patch.Patch(AccessTools.Method(typeof(HeroController),"BindInterrupted"),postfix:new HarmonyMethod(typeof(Mod),"CancelBinding"));
+
+            patch.Patch(AccessTools.Method(typeof(HeroController),"CocoonBroken",new[]{typeof(bool),typeof(bool)}),
+                prefix:new HarmonyMethod(typeof(Mod),"CocoonBefore"),postfix:new HarmonyMethod(typeof(Mod),"CocoonAfter"));
+            patch.Patch(AccessTools.Method(typeof(HeroController),"GetRunSpeed"),postfix:new HarmonyMethod(typeof(Mod),"RunSpeed"));
+            patch.Patch(AccessTools.Method(typeof(TimeLimitSetV2),"DoAction"),postfix:new HarmonyMethod(typeof(Mod),"FastBind"));
+            patch.Patch(AccessTools.Method(typeof(HeroController),"BindCompleted"),postfix:new HarmonyMethod(typeof(Mod),"Bound"));
+        }
+        static void RunSpeed(HeroController __instance,ref float __result){
+            var p=Active(__instance);
+            if(p&&p.r.Skill(6)&&__instance.cState.onGround&&__instance.cState.isSprinting&&!__instance.controlReqlinquished)__result*=1.12f;
+        }
+        static void CocoonBefore(HeroController __instance,out bool __state){
+            var p=Active(__instance);if(p)p.fight.actions.SaveFinisher(p.clock.ElapsedMilliseconds);
+            __state=p && (p.player.IsSilkSpoolBroken || !string.IsNullOrEmpty(p.player.HeroCorpseScene)||__instance.PendingCocoonBreak);
+        }
+        static void CocoonAfter(HeroController __instance,bool __state){
+            var p=Active(__instance);
+            if(!p||!__state||!string.IsNullOrEmpty(p.player.HeroCorpseScene)||__instance.cState.dead)return;
+            if(p.fight.actions.Sound!=null)p.fight.actions.Sound("收魂",__instance);
+            if(p.r.Skill(14))__instance.AddHealth(1);
+            if(p.r.Skill(21)){
+                p.SyncBow();
+                if(p.bow.Unlocked&&p.bow.GainAmmo(1)>0){
+                    p.SaveBow();
+#if !GAMEPLAY_ONLY
+                    p.media.ArrowReturn(Fight.Origin(__instance)+Vector2.up*1.5f);
+#endif
+                }
+            }
+        }
+        static void FastBind(TimeLimitSetV2 __instance){
+            var a=__instance;
+            if(a.StoreValue==null||a.StoreValue.Name!="Bind Time Limit"||a.TimeDelay==null||a.TimeDelay.Name!="Bind Time")return;
+            var h=HeroController.UnsafeInstance;
+            var p=Active(h);
+            if(!p||!p.r.Jade(5)||a.Fsm==null||a.Fsm.Name!="Bind"||!a.Owner||a.Owner.GetComponentInParent<HeroController>()!=h)return;
+            float time=a.TimeDelay.Value;
+            if(time>0&&Mathf.Abs((a.StoreValue.Value-Time.time)-time)<.005f)a.StoreValue.Value=Time.time+time*.75f;
+        }
+        static void Bound(HeroController __instance){
+            var p=Active(__instance);
+            if(p&&p.r.Jade(4))p.bonusHeal=p.clock.ElapsedMilliseconds+1600;
+            if(p&&p.r.Jade(5))p.r.Soothe(4);
+        }
+        bool DownDash(HeroController h){
+            var s=h.cState;
+            return r.Jade(3)&&!s.onGround&&!s.wallSliding&&!s.swimming&&!s.recoiling&&!s.isCaptured&&!s.transitioning&&
+                !fight.Casting&&!drinking&&!r.Holding&&!s.attacking&&!bow.Aiming&&
+                (Keys.Held(KeyCode.DownArrow)||Keys.Held(KeyCode.S))&&Keys.Down(KeyCode.LeftShift);
+        }
+        void Passives(HeroController h,long now){
+            r.HealthPoints=Math.Max(1,Progress.Hp(player)*24-(int)Math.Round(r.MissingTenths*2.4));
+            r.Tick(now);
+#if !GAMEPLAY_ONLY
+
+#endif
+            if(reviveAt>0&&Time.time>=reviveAt){
+                reviveAt=0;
+                if(player.health>0&&Progress.Hp(player)<Progress.Limit(player))Progress.Heal(h,1);
+#if !GAMEPLAY_ONLY
+                media.RecoverInjury();
+#endif
+            }
+            var s=h.cState;
+            if(s.onGround)kicked=false;
+            if(bonusHeal!=0&&now>=bonusHeal){bonusHeal=0;if(player.health>0&&r.HealTenths(5,Progress.Limit(player)-Progress.Hp(player))!=0)Progress.Heal(h,1);}
+            if(s.recoiling && !s.recoilFrozen && r.Skill(13) && Keys.Down(KeyCode.LeftShift)&&!s.isCaptured&&!h.controlReqlinquished)
+                h.CancelDamageRecoil();
+            if(!Control(h))return;
+            if(DownDash(h)){
+                var body=h.GetComponent<Rigidbody2D>();
+                if(body){
+                    body.linearVelocity=new Vector2(body.linearVelocity.x,-Mathf.Abs(h.MAX_FALL_VELOCITY));
+                    fight.actions.Pose(h,"速落",now,400);
+                }
+            }
+            if(r.Jade(13)&&now>=magnetTick){
+                magnetTick=now+160;
+                foreach(var coin in UnityEngine.Object.FindObjectsByType<GeoControl>(FindObjectsSortMode.None)){
+                    if(!coin.isActiveAndEnabled)continue;
+                    var to=h.transform.position-coin.transform.position;
+                    if(to.sqrMagnitude>36||to.sqrMagnitude<.2f||Physics2D.Linecast(h.transform.position,coin.transform.position,1<<(int)PhysLayers.TERRAIN))continue;
+                    var body=coin.GetComponent<Rigidbody2D>();
+                    if(body&&body.simulated&&body.bodyType==RigidbodyType2D.Dynamic)body.linearVelocity=(Vector2)to.normalized*14;
+                }
+            }
+        }
+        void ReturnShot(HeroController h,EnemyBullet incoming,Vector2 velocity,double power){
+            var config=new BowFlightConfig{
+                TerrainMask=(1<<(int)PhysLayers.TERRAIN)|(1<<(int)PhysLayers.SOFT_TERRAIN),
+                EnemyMask=1<<(int)PhysLayers.ENEMIES,CloudMaxTargets=1,
+                Speed=velocity.magnitude,CollisionRadius=.18f,MaxDistance=18,Lifetime=2f};
+            var shot=new BowShot(new BowProfile(BowMode.Cloud,1),0,false,Mathf.Atan2(velocity.y,velocity.x)*Mathf.Rad2Deg);
+            flights.RemoveAll(f=>!f);
+            bool internalOnly=r.Counter;
+            var flight=BowProjectile.Spawn(shot,incoming.transform.position,h.gameObject,config,null,null,
+                (enemy,impact)=>{if(internalOnly)fight.WoundEnemy(enemy,power);else ArrowDamage(enemy,impact,(int)Math.Round(power,MidpointRounding.AwayFromZero));},null,null,null);
+            flight.name="羿·弹反";flights.Add(flight);
+            // Copy only the visible frame. The pooled hostile collider and scripts stay on the original.
+            var src=incoming.GetComponentInChildren<MeshRenderer>();
+            var filter=src?src.GetComponent<MeshFilter>():null;
+            if(!filter||!filter.sharedMesh)return;
+            var leaf=new GameObject("弹体");leaf.layer=src.gameObject.layer;
+            leaf.transform.SetParent(flight.transform,false);
+            leaf.transform.rotation=Quaternion.Euler(0,0,180)*src.transform.rotation;
+            leaf.transform.localScale=src.transform.lossyScale;
+            var snapshot=UnityEngine.Object.Instantiate(filter.sharedMesh);
+            UnityEngine.Object.Destroy(snapshot,config.Lifetime+.1f);
+            leaf.AddComponent<MeshFilter>().sharedMesh=snapshot;
+            var render=leaf.AddComponent<MeshRenderer>();render.sharedMaterials=src.sharedMaterials;
+            render.sortingLayerID=src.sortingLayerID;render.sortingOrder=src.sortingOrder;
+        }
+        // Detached projectiles lose their parent when rented from the scene pool.
+        // All twelve PlayMaker spawn/fling actions pass their actual source here.
+        sealed class ShotOrigin:MonoBehaviour {
+            public HealthManager enemy;
+            void OnDisable(){enemy=null;}
+        }
+        static void RememberDamager(GameObject owner,GameObject spawned){
+            if(!spawned||!live||live.probe)return;
+            var tag=spawned.GetComponent<ShotOrigin>();
+            if(tag)tag.enemy=null;
+            if(!owner||!spawned.GetComponentInChildren<DamageHero>(true))return;
+            var enemy=owner.GetComponentInParent<HealthManager>();
+            if(!enemy){
+                var parent=owner.GetComponentInParent<ShotOrigin>();
+                if(parent)enemy=parent.enemy;
+            }
+            if(!enemy||enemy.isDead||enemy.hp<=0||enemy.gameObject==spawned)return;
+            if(!tag)tag=spawned.AddComponent<ShotOrigin>();
+            tag.enemy=enemy;
+        }
+        static HealthManager ShotOwner(GameObject shot){
+            string room=UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+            var tag=shot.GetComponentInParent<ShotOrigin>();
+            if(tag&&tag.enemy&&!tag.enemy.isDead&&tag.enemy.hp>0&&tag.enemy.isActiveAndEnabled&&tag.enemy.gameObject.scene.name==room)return tag.enemy;
+            string expected=null;
+            for(var t=shot.transform;t;t=t.parent){
+                string n=t.name;
+                if(room=="Bay_Cave_10"&&(n.StartsWith("Angel_")||n.StartsWith("BlueAngel")))expected="Blue Angel";
+                if(room=="Abyss_Cocoon"&&(n.StartsWith("Abyss Bullet")||n.StartsWith("Abyss Vomit Glob")||n.StartsWith("Lost Lace")||n.StartsWith("Lost_Lace")||n.StartsWith("Lace")||n.StartsWith("lace_")))expected="Lost Lace Boss";
+            }
+            // Pool FSMs sometimes retain an explicit shooter reference after detachment.
+            foreach(var f in shot.GetComponentsInParent<PlayMakerFSM>()){
+                if(f.FsmVariables==null)continue;
+                foreach(var v in f.FsmVariables.GameObjectVariables){
+                    if(!v.Value||(v.Name!="Owner"&&v.Name!="Shooter"&&v.Name!="Spawner"&&v.Name!="Firer"))continue;
+                    var enemy=v.Value.GetComponentInParent<HealthManager>();
+                    if(enemy&&!enemy.isDead&&enemy.hp>0&&enemy.gameObject.scene.name==room)return enemy;
+                }
+            }
+            if(expected==null)return null;
+            foreach(var m in UnityEngine.Object.FindObjectsByType<HealthManager>(FindObjectsSortMode.None))
+                if(m.gameObject.scene.name==room&&m.name==expected&&!m.isDead&&m.hp>0)return m;
+            return null;
+        }
+        void ApplyCounterDebt(HealthManager owner,double amount,double prior){
+            double transfer=Math.Min(prior,Math.Max(0,owner.hp-fight.InjuryOf(owner)-amount));
+            fight.WoundEnemy(owner,amount+transfer);
+            r.Transferred(transfer);
+#if !GAMEPLAY_ONLY
+            if(transfer>0)media.RecoverInjury();
+#endif
+        }
+        // A grab trigger can consume the same collision later in this physics step.
+        // Let it claim the stagger before applying ordinary counter buildup.
+        System.Collections.IEnumerator ResolveCounterStun(HealthManager owner,long stamp){
+            yield return null;
+            if(owner&&owner.isActiveAndEnabled&&!owner.isDead&&owner.hp>0&&
+                owner==overlapCounter&&stamp==overlapUntil&&stamp!=0)owner.ApplyStunDamage(3f);
+        }
+        void CounterHit(HeroController h,GameObject source,bool kick,long now,double beforeTransfer=0,bool forcedStun=false){
+            // S24 requires a marked green weak point.
+
+            var projectile=source.GetComponentInParent<EnemyBullet>();
+            double amount=r.CounterPower(false,projectile!=null); // No marked green weak points in this build.
+            var owner=source.GetComponentInParent<HealthManager>();
+            if(!owner&&r.Counter)owner=ShotOwner(source);
+            // GuardStopMs owns the reduced recovery window.
+            if(projectile){
+                if(!r.Counter&&!r.Skill(11))return;
+                // OrbitShieldHit zeroes velocity immediately. Preserve the incoming path first.
+                var rb=projectile.GetComponent<Rigidbody2D>();
+                Vector2 returning=rb?-rb.linearVelocity:Vector2.zero;
+                if(kick)returning=Vector2.down*Mathf.Max(26f,returning.magnitude);
+                try{
+                    double reflected=amount;
+                    if(r.Counter&&owner&&!owner.isDead&&owner.hp>0){
+                        double debt=r.CounterPower(false,false);
+                        ApplyCounterDebt(owner,debt,beforeTransfer);
+                        reflected=Math.Max(0,amount-debt);
+                    }
+                    if(r.Skill(11)&&reflected>0&&returning.sqrMagnitude>.001f)
+                        ReturnShot(h,projectile,returning,reflected);
+                }finally{projectile.OrbitShieldHit(h.transform);}
+                return;
+            }
+            if(!forcedStun&&owner&&owner.hp>0&&r.LastGuard!=GuardResult.Late){
+                if(r.Counter&&owner==overlapCounter&&(owner.name=="Lace Boss1"||owner.name=="Lace Boss2 New"||
+                    owner.name=="Lost Lace Boss"||owner.name=="Blue Angel"||owner.name=="Silk Boss"))
+                    StartCoroutine(ResolveCounterStun(owner,overlapUntil));
+                else owner.ApplyStunDamage(r.Counter?3f:1f);
+            }
+            if(amount<=0)return;
+            var box=owner?owner.GetComponentInChildren<Collider2D>():null;
+            if(!owner||owner.isDead||owner.hp<=0)return;
+            if(!r.Counter&&(!box||Fight.Enemy(box)!=owner))return;
+            
+            if(r.Counter){
+                ApplyCounterDebt(owner,amount,beforeTransfer);
+
+                return;
+            }
+            // ReflectJade targets the posture receiver. Only settle this debt on detonation.
+            if(r.Jade(18)){fight.WoundEnemy(owner,7.5);amount-=7.5;}
+            if(amount>0&&box)Fight.Hit(h,box,(int)amount);
+        }
+        bool Incoming(HeroController h,ref int damage,long now){
+            bonusHeal=0;
+            damage=r.Wound(damage,now);
+            int floor=h.CanTakeDamage()?r.SurvivalFloor(damage,Progress.Hp(player),Progress.Limit(player)):0;
+            if(floor>0){
+                reviveAt=Time.time+.55f;
+#if !GAMEPLAY_ONLY
+                media.ReviveLight(h);
+#endif
+                if(Progress.Hp(player)<floor)Progress.Heal(h,floor-Progress.Hp(player));
+                if(Progress.Hp(player)<=floor){h.NailParry();return false;}
+                damage=Progress.Hp(player)-floor;
+            }
+            return true;
+        }
+        struct TaggedHit {public int Hp;public bool Blade,Back,Blast,Down,Third;}
+        static void AfterHit(HealthManager __instance,TaggedHit __state){
+            if(__state.Hp<=0||!__instance||__instance.hp>=__state.Hp)return;
+            var h=HeroController.UnsafeInstance;var p=Active(h);
+            if(!p)return;
+            var r=p.r;long now=p.clock.ElapsedMilliseconds;
+            if(__state.Blade&&!__state.Down){
+                double before=r.InjuryPoints;r.BladeRecovery(__state.Third);
+#if !GAMEPLAY_ONLY
+                if(r.InjuryPoints<before)p.media.RecoverInjury();
+#endif
+            }
+            if(__state.Down&&r.Skill(17)&&!p.kicked&&!h.cState.onGround){
+                p.kicked=true;r.AddQi(1);KickBounce(h);p.fight.actions.Pose(h,"踢中",now,250);if(p.fight.actions.Sound!=null)p.fight.actions.Sound("空中跳",h);
+            }
+            if(__state.Back&&r.Jade(22)&&now>=p.drainCooldown&&p.player.health>0){
+                p.drainCooldown=now+4000;Progress.Heal(h,1);
+            }
+            if(__instance.hp<=0&&__state.Hp>0){
+                if(__state.Blade)p.fight.actions.SaveFinisher(now);
+                p.Supply();
+
+            }
+        }
+    }
+}
