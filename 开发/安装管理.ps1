@@ -25,7 +25,7 @@ $bundle="$project\临时\本机安装依赖"
 $game='Hollow Knight Silksong.exe'
 $donor='NineSols.exe'
 $steam=(Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
-$libraries=@($steam,"$env:ProgramFiles\Steam")
+$libraries=@($steam,'D:\steam',"$env:ProgramFiles\Steam")
 if($steam -and (Test-Path -LiteralPath "$steam\steamapps\libraryfolders.vdf")){
  foreach($line in Get-Content -LiteralPath "$steam\steamapps\libraryfolders.vdf" -Encoding UTF8){
   if($line -match '"path"\s+"([^"]+)"'){$libraries+=$Matches[1].Replace('\\','\')}

@@ -46,7 +46,11 @@ namespace NineWeave {
         float elapsed,distance,searchAt,returnAt;
         readonly Dictionary<int,float> nextPass=new Dictionary<int,float>();
         bool running,ended;
-        HealthManager trackingTarget;
+        Component trackingTarget;
+        // Optional per-flight adapter for independently damageable encounter parts.
+        // The normal projectile API and reflected shots still use HealthManager.
+        internal Func<Collider2D,Component> ResolvePart;
+        internal Action<Component,BowImpact> DamagePart;
         Collider2D trackingCollider;
         Action<HealthManager,BowImpact> damage;
         Action<BowImpact> impactEffect;
@@ -88,7 +92,11 @@ namespace NineWeave {
             float angle=shot.Angle*Mathf.Deg2Rad;direction=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
             elapsed=distance=searchAt=0;running=true;Align();
         }
-        public static bool LiveEnemy(HealthManager target) {return target!=null&&target.gameObject.activeInHierarchy&&!target.isDead&&target.hp>0;}
+        // Multi-phase bosses can have zero HP while their active damage
+        // receiver is still waiting for the hit that advances the phase.
+        public static bool LiveEnemy(HealthManager target) {
+            return target&&target.isActiveAndEnabled&&!target.isDead&&(target.hp>0||target.hasSpecialDeath);
+        }
         // Optional callback adapter. Host chooses normalized damage explicitly; never pass source
         // BaseDamage here without its own validated unit/balance conversion. Hit preserves native
         // immunity/block/recoil handling. No IgnoreInvulnerable/IgnoreBlock flags are set.
@@ -111,8 +119,10 @@ namespace NineWeave {
         }
         bool Own(Collider2D collider) {return collider==null||collider.transform.IsChildOf(transform)||(owner!=null&&collider.transform.IsChildOf(owner.transform));}
         bool Terrain(Collider2D collider) {return (config.TerrainMask&(1<<collider.gameObject.layer))!=0&&(!collider.isTrigger||config.TerrainTriggersBlock);}
-        HealthManager Target(Collider2D collider) {
+        Component Target(Collider2D collider) {
             if(Own(collider)||(config.EnemyMask&(1<<collider.gameObject.layer))==0)return null;
+            if(ResolvePart!=null&&collider.gameObject.layer==(int)GlobalEnums.PhysLayers.INTERACTIVE_OBJECT)
+                return ResolvePart(collider);
             HealthManager target=resolve(collider);return target!=null&&eligible(target)?target:null;
         }
         ContactFilter2D Filter(int mask) {
@@ -128,8 +138,8 @@ namespace NineWeave {
             dt=Mathf.Min(dt,config.Lifetime-elapsed);
             if(dt<=0){Stop();return;}
             Vector2 origin=transform.position;
-            if(shot.Profile.Mode==BowMode.Tracking)Steer(origin,dt);
             bool seeker=shot.Profile.Mode==BowMode.Tracking;
+            if(seeker)Steer(origin,dt);
             float speed=config.Speed;
             if(seeker&&trackingCollider){
                 // Tighten the turn near the target so a short pass cannot become
@@ -139,6 +149,18 @@ namespace NineWeave {
             }
             float travel=Mathf.Min(speed*dt,config.MaxDistance-distance);
             if(travel<=0){Stop();return;}
+            if(seeker){
+                // CircleCast may skip a hurtbox that already contains the arrow, even
+                // after the next pass becomes due. Check the start of this sweep too.
+                overlaps.Clear();
+                Physics2D.OverlapCircle(origin,config.CollisionRadius,Filter(config.EnemyMask),overlaps);
+                foreach(var box in overlaps){
+                    var target=Target(box);
+                    if(!target||!Visible(origin,box.ClosestPoint(origin))||!TryPass(target,origin))continue;
+                    if(!ended)MoveTo(origin,0,dt);
+                    return;
+                }
+            }
             casts.Clear();
             if(shot.Profile.Mode==BowMode.Cloud&&config.BeamRadius>0){
                 // The beam is wider than its wall probe. Unity can omit initial overlaps from casts.
@@ -166,20 +188,38 @@ namespace NineWeave {
             foreach(var hit in casts) {
                 Collider2D collider=hit.collider;if(Own(collider))continue;
                 Vector2 center=origin+direction*Mathf.Clamp(hit.distance,0,travel);
-                if(Terrain(collider)) {Impact(center,null);return;}
-                HealthManager target=Target(collider);if(target==null||hitTargets.Contains(target.GetInstanceID()))continue;
+                if(Terrain(collider)){
+                    if(!seeker){Impact(center,null);return;}
+                    // Player arrow 87309 uses HitSolidPolicy.remain. Keep the
+                    // original lifetime and per-enemy cooldown. In the host,
+                    // skim the contact plane so a seeking turn cannot bury the
+                    // arrow inside solid scenery or score a hit beyond it.
+                    Vector2 normal=hit.normal;
+                    if(hit.distance<=.0001f){
+                        Vector2 gap=origin-collider.ClosestPoint(origin);
+                        if(gap.sqrMagnitude>.000001f)normal=gap.normalized;
+                    }
+                    if(Vector2.Dot(direction,normal)>=-.0001f)continue;
+                    travel=Mathf.Max(0,Mathf.Min(hit.distance,travel)-.008f);
+                    Vector2 pos=origin+direction*travel;
+                    Vector2 tangent=new Vector2(normal.y,-normal.x);
+                    float sign=Vector2.Dot(direction,tangent);
+                    if(Mathf.Abs(sign)<.001f&&trackingCollider)
+                        sign=Vector2.Dot((Vector2)trackingCollider.bounds.center-pos,tangent);
+                    if(Mathf.Abs(sign)<.001f){
+                        var hero=owner?owner.GetComponent<HeroController>():null;
+                        sign=Mathf.Abs(tangent.y)>.7f?tangent.y:tangent.x*(hero&&!hero.cState.facingRight?-1:1);
+                    }
+                    direction=tangent*(sign<0?-1f:1f);
+                    MoveTo(pos,travel,dt);
+                    return;
+                }
+                Component target=Target(collider);if(target==null||hitTargets.Contains(target.GetInstanceID()))continue;
                 if(shot.Profile.Mode==BowMode.Cloud&&!Visible(origin,collider.ClosestPoint(origin)))continue;
                 if(shot.Profile.Mode==BowMode.Explosion){Impact(center,target);return;}
                 if(seeker){
-                    int id=target.GetInstanceID();float ready;
-                    if(nextPass.TryGetValue(id,out ready)&&elapsed<ready)continue;
-                    // Separate passes, including on multipart bosses. Never award
-                    // damage for every physics tick spent inside a large collider.
-                    nextPass[id]=elapsed+.30f;
-                    trackingTarget=null;trackingCollider=null;
-                    returnAt=searchAt=elapsed+.10f;
+                    if(!TryPass(target,center))continue;
                     travel=Mathf.Clamp(hit.distance,0,travel);
-                    damage(target,new BowImpact(shot,owner,center,direction,false));
                     if(ended)return;
                     break;
                 }
@@ -187,15 +227,33 @@ namespace NineWeave {
                 if(ended)return;
                 if(shot.Profile.Mode!=BowMode.Cloud||(config.CloudMaxTargets>0&&hitTargets.Count>=config.CloudMaxTargets)) {Impact(center,null);return;}
             }
-            transform.position=new Vector3(origin.x+direction.x*travel,origin.y+direction.y*travel,transform.position.z);
+            MoveTo(origin+direction*travel,travel,dt);
+        }
+        bool TryPass(Component target,Vector2 center){
+            int id=target.GetInstanceID();float ready;
+            if(nextPass.TryGetValue(id,out ready)&&elapsed<ready)return false;
+            // Multipart hurtboxes and both contact paths share one cooldown.
+            nextPass[id]=elapsed+.30f;
+            trackingTarget=null;trackingCollider=null;
+            returnAt=searchAt=elapsed+.10f;
+            Deliver(target,new BowImpact(shot,owner,center,direction,false));
+            return true;
+        }
+        void MoveTo(Vector2 pos,float travel,float dt){
+            transform.position=new Vector3(pos.x,pos.y,transform.position.z);
             elapsed+=dt;distance+=travel;Align();
             if(elapsed>=config.Lifetime||distance>=config.MaxDistance)Stop();
         }
-        void Hit(HealthManager target,Vector2 position,bool explosion) {
-            if(target==null||!hitTargets.Add(target.GetInstanceID()))return;
-            damage(target,new BowImpact(shot,owner,position,direction,explosion));
+        void Deliver(Component target,BowImpact impact){
+            var enemy=target as HealthManager;
+            if(enemy)damage(enemy,impact);
+            else if(target&&DamagePart!=null)DamagePart(target,impact);
         }
-        void Impact(Vector2 position,HealthManager directTarget) {
+        void Hit(Component target,Vector2 position,bool explosion) {
+            if(target==null||!hitTargets.Add(target.GetInstanceID()))return;
+            Deliver(target,new BowImpact(shot,owner,position,direction,explosion));
+        }
+        void Impact(Vector2 position,Component directTarget) {
             if(ended)return;
             // Stop before callbacks to prevent re-entrant damage/physics from detonating twice.
             ended=true;running=false;
@@ -205,7 +263,7 @@ namespace NineWeave {
                     Hit(directTarget,position,true);
                     overlaps.Clear();Physics2D.OverlapCircle(position,config.ExplosionRadius,Filter(config.EnemyMask),overlaps);
                     foreach(Collider2D collider in overlaps) {
-                        HealthManager target=Target(collider);if(target==null)continue;
+                        Component target=Target(collider);if(target==null)continue;
                         Vector2 near=collider.ClosestPoint(position);
                         if(config.ExplosionRequiresLineOfSight&&!Visible(position,near))continue;
                         Hit(target,position,true);
@@ -231,7 +289,7 @@ namespace NineWeave {
                     overlaps.Clear();Physics2D.OverlapCircle(origin,config.TrackingRadius,Filter(config.EnemyMask),overlaps);
                     float best=float.PositiveInfinity;
                     foreach(Collider2D collider in overlaps) {
-                        HealthManager target=Target(collider);if(target==null)continue;
+                        Component target=Target(collider);if(target==null)continue;
                         Vector2 point=collider.bounds.center;float square=(point-origin).sqrMagnitude;
                         float ready;
                         if(nextPass.TryGetValue(target.GetInstanceID(),out ready)&&ready>elapsed)square+=config.TrackingRadius*config.TrackingRadius;

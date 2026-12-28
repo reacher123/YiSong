@@ -53,6 +53,12 @@ class Tests {
         r.Load(0,63);Must(r.Guard(10,l.Frame) && !r.Guard(15,l.Frame),"按住");
         Must(!r.Block(50,false) && r.Block(100,true) && !r.Block(120,true) && r.Qi==1,"只挡一次");
         r.Guard(500,l.Frame);Must(!r.Block(770,true),"过期");
+        var spring=new Rules();spring.Load(0,63);spring.Guard(1000,l.Frame);
+        long precision=spring.PerfectUntil-1000;
+        Must(!spring.Guard(1001,l.Frame)&&spring.NextGuard==1000+l.Frame*22,"落空保留格挡间隔");
+        spring.FinishPogo();
+        Must(spring.GuardUntil==0&&spring.NextGuard==0&&!spring.ChargingGuard&&spring.Qi==0&&spring.ChainUntil==0&&!spring.Block(1002,true),"机关反弹不等于战斗格挡");
+        Must(spring.Guard(1003,l.Frame)&&spring.PerfectUntil-1003==precision,"相邻机关可立即再踢，精准窗口复原");
         float range;
         r.Load(1<<10,63);r.Begin(600);Must(r.Release(1351,l.Charge,l.Recovery,false,out range)==16,"不动玉");
         r.Load(1<<11,63);r.Begin(2100);r.Guard(2110,l.Frame);r.Block(2120,true);
@@ -74,6 +80,31 @@ class Tests {
         Must(r.PressAttack(0,l.Recovery,false,out range)>0&&r.NextHit==250&&r.Injury==1,"快攻玉使用原作冷却并增加内伤");
         r.ReleaseCharge(30,l.Charge,l.Recovery,false,out range);
         Must(r.PressAttack(249,l.Recovery,false,out range)==0&&r.PressAttack(250,l.Recovery,false,out range)>0,"快攻玉冷却边界");
+        r.Reset(true);r.Sync(new Weave{Flags=63,Jades=1<<23});r.Qi=2;
+        for(int i=0;i<4;i++){
+            Must(r.PressForm(i*350,l.Recovery,false,true,false,out range)>0&&r.Combo==1+i%2&&r.Qi==2,"空中两组剑");
+            r.ReleaseCharge(i*350+20,l.Charge,l.Recovery,false,out range);
+        }
+        Must(r.PressForm(1400,l.Recovery,false,true,false,out range)==0,"空剑限制");
+        r.RefillAirSword();
+        for(int i=0;i<3;i++){
+            Must(r.PressForm(1500+i*350,l.Recovery,false,false,false,out range)>0&&r.Combo==i+1,"地剑");
+            r.ReleaseCharge(1520+i*350,l.Charge,l.Recovery,false,out range);
+        }
+        Must(r.Qi==0,"剑气玉");
+        Must(Rules.CanRoll(true,true,true,true,true)&&!Rules.CanRoll(true,true,true,true,false)&&!Rules.CanRoll(false,false,true,true,true),"速落玉");
+        Must(Rules.SwordDamage(16,15)==24&&Rules.SwordDamage(21,20)==42,"乾坤倍率");
+        r.Reset(true);r.Sync(new Weave{Flags=63,Learned=68719471296L});
+        foreach(int t in new[]{333,416,417,499,500,1666,1667,1833}){
+            r.Reset(true);r.Guard(0,l.Frame);
+            Must(r.CanBranchCounter(t,true)==(t>=500&&t<1833)&&!r.CanBranchCounter(t,false),"无量取消条件 "+t);
+            bool released=r.CounterReady(t,false,l.Frame,500);
+            Must(released==(t>=500&&t<1667),"无量释放窗口 "+t);
+            if(t==417||t==499)Must(r.CounterReady(500,false,l.Frame,500),"无量松手缓冲");
+            if(released)Must(r.Defending(t+666)&&!r.Defending(t+667),"防御结束");
+        }
+        r.Reset(true);r.Guard(0,l.Frame);r.CounterReady(530,true,l.Frame,500);
+        Must(r.Qi==1,"临时气");r.CancelCounter();Must(r.Qi==0&&!r.ChargingGuard,"取消退回临时气");
         Console.WriteLine("通过 "+count+" 项规则检查");
     }
 }

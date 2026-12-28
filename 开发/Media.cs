@@ -166,6 +166,7 @@ namespace NineWeave {
             foreach(var layer in seals[i].Layers)if(layer){layer.enabled=false;Object.Destroy(layer.gameObject);}
             seals.RemoveAt(i);
         }
+        bool superReleased;
         void ClearSeals(bool all){
             for(int i=seals.Count-1;i>=0;i--)if(all||!seals[i].Exploded||seals[i].Contact=="FooAttackHit")RemoveSeal(i);
         }
@@ -232,7 +233,7 @@ namespace NineWeave {
                         if(prev!=fx.sprite)BurstFrames[track==0?lv:0]++;
                     }
                 }else{
-                    if(!s.Owner||s.Owner.isDead||!s.Owner.isActiveAndEnabled){RemoveSeal(i);continue;}
+                    if(s.Owner?s.Owner.isDead||!s.Owner.isActiveAndEnabled:!Fight.Lamp(s.Target,true)){RemoveSeal(i);continue;}
                     var center=(s.Target&&s.Target.isActiveAndEnabled?s.Target.bounds.center:s.Owner.transform.position)+Vector3.up*.32f*local.ActorScale;
                     bool sticking=age<35f/60;
                     string charm=sticking?"FoocharmSprite_stick":"FoocharmSprite_loop";
@@ -354,6 +355,7 @@ namespace NineWeave {
             }
         }
         public string SourceClip {get{return local.SourceClip;}}
+        internal float Displacement(string name,float frame,bool vertical){return local.Displacement(name,frame,vertical);}
         public string SourceFrame {get{return local.SourceFrame;}}
         public Renderer SourceRenderer {get{return local.Renderer;}}
         public void BeforeSound(HeroAudioController ctrl,GlobalEnums.HeroSounds sound){if(hidden)audio.BeforeSound(ctrl,sound);}
@@ -447,6 +449,13 @@ namespace NineWeave {
         string Locomotion(HeroController h,string category){
             var s=h.cState;
             bool ground=s.onGround;
+            if(!ground){
+                if(s.wallScrambling&&category!="攀越"&&category!="攀墙起势")category="爬墙";
+                else if(s.wallClinging&&!s.wallJumping)category="紧贴墙面";
+                else if(s.wallSliding&&!s.wallJumping&&!ActorMotion.WallPose(category)&&category!="贴墙出剑")category="滑墙";
+                else if(s.inUpdraft&&(s.umbrellaFloating||s.floating||category=="乘风升空"))category="乘风升空";
+                else if((s.umbrellaFloating||s.floating)&&category!="展斗篷"&&category!="收斗篷")category="斗篷滑翔";
+            }
             float now=Time.time;
             if(motionReady&&!lastGround&&ground)landedAt=now;
             // A stale Dash clip may outlive the physics dash and replay the roll.
@@ -461,7 +470,8 @@ namespace NineWeave {
             if(!moving&&running&&ground)brakeAt=now;
             if(!ground)brakeAt=-1;
             running=moving;lastGround=ground;motionReady=true;
-            if(!s.onGround&&!s.wallSliding&&!s.wallClinging&&!s.airDashing&&!s.isHarpoonDashing&&
+            if(!s.onGround&&!s.wallSliding&&!s.wallClinging&&!s.wallScrambling&&!s.airDashing&&!s.isHarpoonDashing&&
+                !s.floating&&!s.umbrellaFloating&&
                 (s.isSprinting||category=="冲刺收势"||category=="疾跑"||category=="冲刺"&&s.jumping))
                 return h.VelocityCurrent.y>.5f?"起跳":"下落";
             switch(category){
@@ -694,7 +704,7 @@ namespace NineWeave {
         }
         public void Restore(){
             RestoreDeath();
-            FocusVisuals(null);RestoreBind();UpdateBursts(true);audio.Restore();Current=null;healStart=-1;previousHealth=-1;lastClip=null;
+            FocusVisuals(null);RestoreBind();UpdateBursts(true);audio.Restore();Current=null;healStart=-1;previousHealth=-1;lastClip=null;superReleased=false;
             RestoreVisual();
         }
         void RestoreVisual(){
@@ -763,15 +773,20 @@ namespace NineWeave {
             var clip=animator.CurrentClip;
             var current=animator.CurrentFrame;
             string category=Locomotion(h,ActorMotion.Map(clip.name,h.VelocityCurrent.y>0,h.cState.airDashing));
+            // Throw Wait can reuse the charge artwork. A new charge begins with
+            // Antic, never in the middle of the same needle's flight.
+            if(!clip.name.StartsWith("Super Jump",StringComparison.Ordinal)||clip.name=="Super Jump Antic"||category=="上冲收势")superReleased=false;
+            else if(category=="上冲起跃"||category=="上冲飞升")superReleased=true;
+            else if(superReleased&&category=="上冲蓄势")category="上冲起跃";
             if(h.cState.recoiling||h.cState.dead||h.cState.hazardDeath||h.cState.isCaptured)special=null;
             if(NativeHud.DialogueActive()){special=null;category="对话";}
             else if(h.cState.isCaptured)category="被抓";
             else if(h.cState.dead||h.cState.hazardDeath)category="死亡";
             else if(h.cState.recoiling)category="受击";
             if((h.controlReqlinquished&&!h.cState.swimming)||h.cState.isInCutsceneMovement||h.cState.needolinPlayingMemory)special=null;
-            if(h.cState.needolinPlayingMemory)category="休息";
-            if(!Opening&&h.controlReqlinquished&&(clip.name.StartsWith("Weaver Pray")||clip.name.StartsWith("Bind Silk")||clip.name=="Collect Silk Heart")){
-                special=null;category="休息";
+            if(h.cState.needolinPlayingMemory)category="下弦织忆";
+            if(!Opening&&ActorMotion.Teaching(clip.name)&&!h.cState.hazardDeath&&!h.cState.dead&&!h.cState.recoiling&&!h.cState.isCaptured){
+                special=null;category=clip.name=="Weaver Pray End"?"收元":"抱元守一";
             }
             if(Opening)category=special=openingMotion;
             else if(clip.name.StartsWith("Weak Walk")||clip.name.StartsWith("Weakened Stun")||clip.name=="Weak Rise To Idle"){

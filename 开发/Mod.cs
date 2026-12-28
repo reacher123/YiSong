@@ -8,7 +8,7 @@ using UnityEngine.SceneManagement;
 using HarmonyLib;
 
 namespace NineWeave {
-    [BepInPlugin(Id,"空洞骑士羿之歌","0.1.5")]
+    [BepInPlugin(Id,"空洞骑士羿之歌","0.1.9.1")]
     public sealed partial class Mod : BaseUnityPlugin {
 #if INSTALLED
         const string Id="local.yisong";
@@ -302,7 +302,7 @@ namespace NineWeave {
                     fight.ReturnArrow=delegate(Vector3 from){
                         if(bow.Unlocked&&bow.GainAmmo(1)>0){SaveBow();media.ArrowReturn(from);}
                     };
-                    fight.actions.HitFlash=media.HitFlash;fight.Mark=media.Mark;fight.Impact=media.FooImpact;
+                    fight.actions.RootTrack=media.Displacement;fight.actions.HitFlash=media.HitFlash;fight.Mark=media.Mark;fight.Impact=media.FooImpact;
                     fight.actions.HitTargets=media.ActionTargets;fight.actions.BladePoint=media.BladePoint;
                 }
 #else
@@ -397,6 +397,8 @@ namespace NineWeave {
         }
 #endif
         void PatchHostActions(){
+            PatchSolMotion();
+            patch.Patch(AccessTools.Method(typeof(HeroController),"CanNailCharge"),prefix:new HarmonyMethod(typeof(Mod),"YiOwnsSwordCharge"));
             // Route nail attacks and thrown tools through the Nine Sols action layer.
             // Movement, jumps, dashes and room transitions remain owned by Silksong.
             var retire=AccessTools.DeclaredMethod(typeof(HealthManager),"OnDisable")??AccessTools.DeclaredMethod(typeof(HealthManager),"OnEnable");
@@ -404,7 +406,8 @@ namespace NineWeave {
             patch.Patch(AccessTools.Method(typeof(HeroController),"Move",new[]{typeof(float),typeof(bool)}),prefix:new HarmonyMethod(typeof(Mod),"CastMove"));
             patch.Patch(AccessTools.Method(typeof(HeroController),"CanDoubleJump"),prefix:new HarmonyMethod(typeof(Mod),"CheckKickJump"),postfix:new HarmonyMethod(typeof(Mod),"RestoreKickJump"));
             patch.Patch(AccessTools.Method(typeof(HeroController),"DoDoubleJump"),prefix:new HarmonyMethod(typeof(Mod),"ConsumeKickJump"));
-            foreach(string jump in new[]{"Jump","DoWallJump","DoDoubleJump"})
+            patch.Patch(AccessTools.Method(typeof(HeroController),"HeroJump",new[]{typeof(bool)}),postfix:new HarmonyMethod(typeof(Mod),"JumpStarted"));
+            foreach(string jump in new[]{"DoWallJump","DoDoubleJump"})
                 patch.Patch(AccessTools.Method(typeof(HeroController),jump),postfix:new HarmonyMethod(typeof(Mod),"JumpStarted"));
             foreach(string name in new[]{"CanJump","CanDoubleJump","CanWallJump","CanDash","CanBackDash"})
                 patch.Patch(AccessTools.Method(typeof(HeroController),name),prefix:new HarmonyMethod(typeof(Mod),"DrinkMovement"));
@@ -417,16 +420,26 @@ namespace NineWeave {
         // Filter the gameplay binding before HeroController and PlayMaker can
         // start a host skill. The raw Unity keys remain available to Fight.
         // Inventory actions have separate bindings and always retain control.
-        static void JumpStarted(HeroController __instance){var p=Active(__instance);if(p)p.fight.actions.JumpStarted();}
+        static bool YiOwnsSwordCharge(HeroController __instance,ref bool __result){
+            if(!Active(__instance))return true;
+            __result=false;return false;
+        }
+        static void JumpStarted(HeroController __instance){var p=Active(__instance);if(p){p.swordJumpBuffer=0;p.fight.actions.ExitForm(p.clock.ElapsedMilliseconds,p.r);p.fight.actions.JumpStarted();}}
         static bool DrinkMovement(HeroController __instance,ref bool __result,System.Reflection.MethodBase __originalMethod){
             if(live&&Active(__instance)&&!HostOwnsInput(__instance)&&(__originalMethod.Name=="CanDash"||__originalMethod.Name=="CanBackDash")&&live.DownDash(__instance)){__result=false;return false;}
+            if(live&&Active(__instance)&&!HostOwnsInput(__instance)){
+                long t=live.clock.ElapsedMilliseconds;
+                bool dash=__originalMethod.Name=="CanDash"||__originalMethod.Name=="CanBackDash";
+                if(live.r.Defending(t)||live.fight.actions.FormLocked(t)||(dash&&KeyConfig.SolDash&&__originalMethod.Name=="CanBackDash"&&Time.time<live.readyRoll)){__result=false;return false;}
+                if(dash&&!live.drinking&&!live.bow.Aiming&&t>=live.guardStop&&live.r.CanBranchCounter(t,Keys.Held(KeyConfig.Guard.Value)))return true;
+            }
             if(!live||!Active(__instance)||(!live.drinking&&!live.bow.Aiming&&!live.fight.actions.Rooted(live.clock.ElapsedMilliseconds,__originalMethod.Name.EndsWith("Jump"))&&!live.GuardRooted(__instance))||HostOwnsInput(__instance))return true;
             __result=false;return false;
         }
         static void ForgetEnemy(HealthManager __instance){if(live){live.fight.Forget(__instance);live.fight.ReleaseHolds(__instance);}}
         static void CastMove(HeroController __instance,ref float __0){
             var p=Active(__instance);
-            if(p&&(p.fight.Casting||p.drinking||p.bow.Aiming||p.fight.actions.Rooted(p.clock.ElapsedMilliseconds)||p.GuardRooted(__instance))&&!HostOwnsInput(__instance)&&!__instance.cState.recoiling)__0=0;
+            if(p&&(p.fight.Casting||p.drinking||p.bow.Aiming||p.fight.actions.GroundForm(p.clock.ElapsedMilliseconds)||p.fight.actions.Rooted(p.clock.ElapsedMilliseconds)||p.GuardRooted(__instance))&&!HostOwnsInput(__instance)&&!__instance.cState.recoiling)__0=0;
         }
         static readonly System.Reflection.FieldInfo sprintField=AccessTools.Field(typeof(HeroController),"sprintFSM");
         internal static PlayMakerFSM Running(HeroController h){
@@ -578,7 +591,7 @@ namespace NineWeave {
             }
             return true;
         }
-        void Reset(bool all,bool keepFlow=false) {recoilVelocity=0;drinking=false;overlapUntil=catchEnd=dashRecovery=contactGraceUntil=guardStop=0;r.Reset(all);fight.Cancel(keepFlow);CancelBow(all);if(all){fight.actions.StopFinisher();fight.ClearInjuries();reviveAt=0;bonusHeal=drainCooldown=magnetTick=0;kicked=false;}}
+        void Reset(bool all,bool keepFlow=false) {if(all)ClearSolMoves();recoilVelocity=0;drinking=false;overlapUntil=catchEnd=dashRecovery=contactGraceUntil=guardStop=0;r.Reset(all);fight.Cancel(keepFlow);CancelBow(all);if(all){fight.actions.StopFinisher();fight.ClearInjuries();reviveAt=0;bonusHeal=drainCooldown=magnetTick=0;kicked=false;}}
         void OnApplicationFocus(bool focused) {if(!focused){fight.actions.StopFinisher();Reset(false);}}
         static bool Playing(GameManager gm) {
             return gm && gm.GameState==GameState.PLAYING && !gm.IsGamePaused() && gm.IsGameplayScene();
@@ -629,7 +642,7 @@ namespace NineWeave {
                 bool blade=p.fight.actions.Adjust(__instance,ref hitInstance,now);
                 bool spell=h&&hitInstance.Source==h.gameObject&&hitInstance.AttackType==AttackTypes.Spell&&p.fight.Bursting;
                 if((blade||spell)&&__instance&&__instance.hp>0){
-                    __state.Hp=__instance.hp;__state.Blade=blade;__state.Blast=spell;
+                    __state.Pool=Fight.HealthOf(__instance);__state.Hp=__state.Pool.hp;__state.Blade=blade;__state.Blast=spell;
                     __state.Third=blade&&p.fight.actions.ThirdBlade;
                     __state.Down=blade&&p.fight.actions.DownKick;
                     if(__state.Down){hitInstance.Direction=270;hitInstance.MagnitudeMultiplier=0;}
@@ -648,6 +661,7 @@ namespace NineWeave {
             var h=HeroController.UnsafeInstance;
             if(!h||h.cState==null||h.cState.dead||h.cState.transitioning||h.cState.recoiling||h.cState.isCaptured)return;
             AdvanceGuardRecoil(h);
+            SolExitGravity(h);
             fight.KeepHeight(h);
             fight.actions.KeepHeight(h,clock.ElapsedMilliseconds);
         }
@@ -710,7 +724,7 @@ namespace NineWeave {
                     media.DrawMode=bow.Selected;special="拉弓";phase=Mathf.Clamp01((now-drawnAt)/(float)ArrowReleaseMs);
                 }
                 if(drinking){special="治疗";phase=Mathf.Clamp01((now-drinkStart)/(float)drinkDuration);}
-                media.Show(h,special,phase);
+                ShowSolRoll(h,ref special,ref phase);media.Show(h,special,phase);
                 if(nativeHud!=null){if(talking)nativeHud.ConcealHost();else nativeHud.Show(bow);}
             }catch(Exception e){media.Restore();Logger.LogWarning("暂停本地动作 "+e);media.Dispose();fight.actions.Cancel();}
 #else
@@ -722,10 +736,14 @@ namespace NineWeave {
         long contactGraceUntil,guardStop,counterGraceUntil,physicalGraceUntil;
         static bool DashProtected(HeroController h){
             return h&&!h.cState.dead&&!h.cState.transitioning&&!h.cState.swimming&&
-                (h.cState.dashing||h.cState.airDashing||h.cState.backDashing||h.cState.shadowDashing||h.IsDashingDown());
+                (h.cState.dashing||h.cState.airDashing||h.cState.backDashing||h.cState.shadowDashing||h.IsDashingDown()||(live&&KeyConfig.SolDash&&Time.time<live.rollTail));
         }
         static bool PhysicalStrike(GameObject source,HazardType kind,DamagePropertyFlags flags){
             if(!source||kind!=HazardType.ENEMY)return false;
+            // Split cogs also carry a DamageHero marked ENEMY. It is the
+            // machinery wound trigger, not a parryable enemy. The sibling
+            // TinkEffect supplies the downstrike and must not grant Qi.
+            if(source.GetComponent<CogMultiHitter>())return false;
             var hit=source.GetComponent<DamageHero>();
             if(LaceRisingBlade(source))return true;
             for(var a=source.transform;a;a=a.parent){
@@ -762,6 +780,7 @@ namespace NineWeave {
         }
         float recoilVelocity;
         void BeginGuardRecoil(HeroController h,GameObject source){
+            RefreshSolMoves();Pulse(h,r.LastGuard==GuardResult.Counter?1:0);
             recoilVelocity=0;
             if(!KeyConfig.Recoil.Value||!h.cState.onGround||h.cState.swimming)return;
             var box=h.GetComponent<Collider2D>();if(!box)return;
@@ -797,7 +816,7 @@ namespace NineWeave {
         }
         bool GuardRooted(HeroController hero){
             long now=clock.ElapsedMilliseconds;
-            return hero.cState.onGround&&(now<guardStop||now<r.GuardUntil||r.ChargingGuard);
+            return hero.cState.onGround&&(now<guardStop||now<r.GuardUntil||r.Defending(now)||r.ChargingGuard);
         }
         // Original ParryArea and ParryAreaAir, scaled from the 39-unit reference body.
         readonly System.Collections.Generic.List<Collider2D> guardHits=new System.Collections.Generic.List<Collider2D>();
@@ -846,19 +865,112 @@ namespace NineWeave {
         static bool KickBounce(HeroController h){
             h.cState.bouncing=false;
             if(!h.Bounce(true))return false;
-            if(live)live.kickJumpUntil=live.clock.ElapsedMilliseconds+300;
+            if(live){live.RefreshSolMoves();live.kickJumpUntil=live.clock.ElapsedMilliseconds+300;}
             var body=h.GetComponent<Rigidbody2D>();
             if(body)body.linearVelocity=new Vector2(body.linearVelocity.x,Mathf.Max(12f,h.BOUNCE_VELOCITY));
             return true;
         }
+        static readonly System.Reflection.FieldInfo downMask=AccessTools.Field(typeof(TinkEffect),"directionMask");
+        static readonly System.Reflection.FieldInfo slideTips=AccessTools.Field(typeof(HitSlidePlatform),"tinkers");
+        static bool FanSurface(Collider2D box){
+            // Some fans have only a trigger and a damage FSM. Their native
+            // TINK DOWN transition supplies the safe interval during recoil.
+            // Boss multi-hit zones also use layer 17. Never match by layer alone.
+            if(!(box is CircleCollider2D)||box.GetComponent<DamageHero>()||!box.GetComponent<DamageEnemies>())return false;
+            var hazard=FSMUtility.LocateFSM(box.gameObject,"FSM");
+            if(!hazard||!hazard.isActiveAndEnabled||hazard.ActiveStateName!="Idle")return false;
+            var active=hazard.Fsm.ActiveState;
+            if(active!=null&&active.Transitions!=null)foreach(var edge in active.Transitions)
+                if(edge.EventName=="TINK DOWN"&&edge.ToState=="Tink D")return true;
+            return false;
+        }
+        static bool SplitSaw(Collider2D box){
+            // The shortcut cogs separate their live nail response and hazard
+            // into sibling triggers. The sensor, never the damage volume, bounces.
+            if(!(box is CircleCollider2D)||!box.GetComponent<DamageEnemies>()||box.GetComponent<DamageHero>())return false;
+            var parent=box.transform.parent;
+            if(!parent||box.name!="Enemy Damager")return false;
+            var damage=parent.Find("Hero Damager");
+            var motor=damage?damage.GetComponent<CogMultiHitter>():null;
+            return motor&&motor.isActiveAndEnabled;
+        }
+        static bool GrinderSurface(Collider2D box){
+            // The moving press has a physical parent, a moving nail face and
+            // a separate contact FSM. The player still has to reach the face
+            // before the damaging body, including during an upward stroke.
+            if(!(box is BoxCollider2D)||box.name!="Tinker"||!box.attachedRigidbody)return false;
+            var root=box.transform.parent;
+            if(!root||box.attachedRigidbody.transform!=root||!root.name.StartsWith("Understore_Grinder",StringComparison.Ordinal))return false;
+            var harm=root.Find("Hero Damager");
+            return harm&&FSMUtility.LocateFSM(harm.gameObject,"Multihitter");
+        }
+        static bool PropSurface(Collider2D box){
+            if(box.GetComponentInParent<HealthManager>())return false;
+            // The solid spore handles its own blast and respawn. Never
+            // treat the later explosion collider as the launch surface.
+            if(box is CircleCollider2D&&box.GetComponent<Saltspore>())return true;
+            if(box is PolygonCollider2D&&box.name.StartsWith("coral_lightning_rock",StringComparison.Ordinal))return true;
+            if(box is BoxCollider2D&&box.name=="Fork Hit Reaction"&&box.transform.parent&&box.transform.parent.name=="Tuning Fork")return true;
+            if(!box.attachedRigidbody)return false;
+            if(box.GetComponent<TinkRigidbodyForce>()&&box.GetComponent<HarpoonHook>())return true;
+            return box.GetComponent<ObjectBounce>()&&box.name.StartsWith("City_spot_lamp_wheeled_interactive",StringComparison.Ordinal);
+        }
+        static TinkEffect DownReceiver(Collider2D box){
+            // CogMultiHitter handles its own wound sequence, without DamageHero.
+            // Only its enabled nail receiver is a spring surface, not every saw sprite.
+            if(box.gameObject.layer==(int)PhysLayers.HERO_ATTACK){
+                var spin=box.GetComponent<CogMultiHitter>();
+                var saw=box.GetComponent<TinkEffect>();
+                if(!saw||(spin?!spin.isActiveAndEnabled:!FanSurface(box)&&!SplitSaw(box)&&!GrinderSurface(box)))return null;
+                var marker=box.GetComponent<NonBouncer>();
+                return saw&&saw.isActiveAndEnabled&&saw.IsActive&&saw.RecoilHero&&
+                    (!marker||!marker.active)&&downMask!=null&&((int)downMask.GetValue(saw)&8)!=0?saw:null;
+            }
+            if(box.gameObject.layer!=(int)PhysLayers.INTERACTIVE_OBJECT||box.GetComponent<DamageHero>())return null;
+            var t=box.GetComponent<TinkEffect>();
+            if(!t||!t.isActiveAndEnabled||!t.IsActive||!t.RecoilHero||downMask==null)return null;
+            int mask=(int)downMask.GetValue(t);
+            if((mask&8)==0)return null;
+            // A wheeled lamp needs its own TINK DOWN as well as hero recoil.
+            // The same mask appears on NPC reactions in the docks and forge.
+            if(mask!=8||!box.name.StartsWith("Tinker Down",StringComparison.Ordinal)){
+                if(!PropSurface(box))return null;
+            }
+            // A short rail crate also has a thin "Ignore Projectile" lip.
+            // Rebounding there first would skip the actual input to the rail.
+            var rail=t.GetComponentInParent<HitSlidePlatform>();
+            if(rail&&slideTips!=null){
+                var receivers=slideTips.GetValue(rail) as TinkEffect[];
+                if(receivers!=null&&receivers.Length!=0&&Array.IndexOf(receivers,t)<0)return null;
+            }
+            var no=box.GetComponent<NonBouncer>();
+            return no&&no.active?null:t;
+        }
         internal static bool TryPogo(HeroController h,Collider2D box,long now,bool airGuard=false){
             var p=Active(h);if(!p||!box||(airGuard&&Progress.Campaign&&!p.r.Skill(10))||h.cState.onGround||now<p.pogoUntil||Fight.Enemy(box))return false;
             var origin=Fight.Origin(h);
-            if(box.ClosestPoint(origin).y>=origin.y||h.controlReqlinquished||h.cState.shroomBouncing)return false;
+            if(h.controlReqlinquished||h.cState.shroomBouncing)return false;
+            var contact=box.ClosestPoint(origin);
+            // ClosestPoint returns the query itself inside a trigger. The
+            // native pod tests a downstrike against the overlapping shape.
+            // Keep the stricter below-only check for teeth, spikes and props.
+            if(contact.y>origin.y)return false;
             var pod=box.GetComponentInParent<BouncePod>();
             var balloon=box.GetComponentInParent<BounceBalloon>();
             var mushroom=box.GetComponentInParent<BounceShroom>();
-            if(pod||balloon){
+            var downward=pod||balloon||mushroom?null:DownReceiver(box);
+            if(contact.y==origin.y){
+                if(!pod&&!balloon&&!mushroom&&!downward)return false;
+                if(!box.OverlapPoint(origin))return false;
+            }
+            if(box.name=="Tink Collider"&&box.attachedRigidbody&&box.attachedRigidbody.name.StartsWith("Mite Trap",StringComparison.Ordinal)){
+                if(Physics2D.Linecast(origin,box.ClosestPoint(origin),1<<(int)PhysLayers.TERRAIN)||
+                   !p.fight.actions.TripMite(box,origin))return false;
+            }else if(downward){
+                if((box.gameObject.layer==(int)PhysLayers.HERO_ATTACK||!box.name.StartsWith("Tinker Down",StringComparison.Ordinal))&&
+                    (origin.y<=box.bounds.center.y||Physics2D.Linecast(origin,contact,1<<(int)PhysLayers.TERRAIN)))return false;
+                if(!Actions.HitDownTink(downward,origin))return false;
+            }else if(pod||balloon){
                 // Preserve the prop's own checks, queued hit, deformation and sound.
                 var kick=new HitInstance{Source=h.gameObject,IsHeroDamage=true,IsFirstHit=true,
                     AttackType=AttackTypes.Nail,IsNailTag=true,DamageDealt=1,Multiplier=1,MagnitudeMultiplier=0,
@@ -882,8 +994,16 @@ namespace NineWeave {
                          layer!=(int)PhysLayers.ENEMIES&&layer!=(int)PhysLayers.BOUNCER))return false;
                 }else if(layer!=(int)PhysLayers.BOUNCER&&!mushroom&&!box.CompareTag("Recoiler"))return false;
             }
-            if(!KickBounce(h))return false;
-            if(box.GetComponent<DamageHero>())h.StartDownspikeInvulnerability();
+            // Balloons immediately take control and run their own pull and launch.
+            if(balloon&&h.controlReqlinquished){p.RefreshSolMoves();p.pogoUntil=now+180;return true;}
+            if(downward){
+                // These are nail-recoil receivers, not the short combat kick.
+                // Match NailSlash.DoDownspikeBounce, including jump steps,
+                // recovery and immediate restoration of aerial actions.
+                h.DownspikeBounce(false);
+                p.RefreshSolMoves();p.kickJumpUntil=now+300;
+            }else if(!KickBounce(h))return false;
+            if(box.GetComponent<DamageHero>()||downward)h.StartDownspikeInvulnerability();
             if(mushroom){
                 var bounce=FSMUtility.LocateFSM(mushroom.gameObject,"Bounce Shroom");
                 if(bounce)bounce.SendEvent("BOUNCE UPWARD");else mushroom.BounceLarge(true);
@@ -915,7 +1035,10 @@ namespace NineWeave {
             return (from-x)*(h.cState.facingRight?1:-1)>=-.04f;
         }
         void GuardArea(HeroController h,long now){
-            if(now>=r.GuardUntil||now<r.GuardStart||!Control(h,true)||!h.CanTakeDamage())return;
+            if(now>=r.GuardUntil||now<r.GuardStart||!Control(h,true))return;
+            // Invulnerability disables hostile parries, not traversal contacts.
+            bool vulnerable=h.CanTakeDamage();
+            if(!vulnerable&&h.cState.onGround)return;
             var body=h.GetComponent<Collider2D>();if(!body||!body.enabled)return;
             var b=body.bounds;float unit=b.size.y/39f;bool air=!h.cState.onGround;
             Vector2 center=new Vector2(b.center.x,b.min.y+unit*(air?10f:17.3f));
@@ -926,13 +1049,15 @@ namespace NineWeave {
             foreach(var box in guardHits){
                 if(!box||box.transform.IsChildOf(h.transform))continue;
                 if(air&&TryPogo(h,box,now,true)){
-                    r.GuardUntil=0;r.StopPreparing(false);return;
+                    r.FinishPogo();return;
                 }
+                if(!vulnerable)continue;
                 var hazard=box.GetComponent<DamageHero>();
                 if(!hazard&&box.attachedRigidbody&&box.attachedRigidbody.gameObject!=box.gameObject&&
                     box.attachedRigidbody.GetComponent<Collider2D>()==null)
                     hazard=box.attachedRigidbody.GetComponent<DamageHero>();
                 if(!hazard||!hazard.isActiveAndEnabled||!hazard.CanCauseDamage||hazard.damageDealt<=0||
+                    hazard.GetComponent<CogMultiHitter>()||
                     hazard.hazardType!=HazardType.ENEMY||box.GetComponentInParent<EnemyBullet>()||
                     (hazard.damagePropertyFlags&(DamagePropertyFlags.Self|DamagePropertyFlags.HazardDamageOverride))!=0)continue;
                 if(!r.Counter&&!PhysicalStrike(hazard.gameObject,hazard.hazardType,hazard.damagePropertyFlags))continue;
@@ -954,8 +1079,7 @@ namespace NineWeave {
         }
         void ReleaseBeforeImpact(HeroController h,long now){
             if(!r.ChargingGuard||!h.cState.onGround||h.cState.swimming||!Keys.Focused()||
-               Keys.Held(KeyConfig.Guard.Value)||now-r.GuardStart<Rules.ReadyAt||
-               Keys.Down(KeyConfig.Attack.Value)||Keys.Down(KeyConfig.Talisman.Value))return;
+               Keys.Held(KeyConfig.Guard.Value)||now-r.GuardStart<Rules.ReadyAt)return;
             if(r.CounterReady(now,false,link.Frame,Rules.ReadyAt)){
                 fight.actions.Pose(h,"Parry Stance Flash",now,850);
                 if(fight.actions.Sound!=null)fight.actions.Sound("蓄力反击",h);
@@ -975,11 +1099,17 @@ namespace NineWeave {
                    !__instance.cState.transitioning&&!__instance.cState.dead)return false;
                 if(physical&&now<p.physicalGraceUntil&&now>=p.r.GuardUntil&&
                    __instance==HeroController.UnsafeInstance&&damageAmount>0&&go!=__instance.gameObject&&
-                   Playing(GameManager.UnsafeInstance)&&!__instance.controlReqlinquished)return false;
+                   Playing(GameManager.UnsafeInstance)&&!__instance.controlReqlinquished){
+                    if(go)BreakConch(go.GetComponentInParent<ConchProjectileCollision>());
+                    return false;
+                }
                 if(now<p.counterGraceUntil&&__instance==HeroController.UnsafeInstance&&
                    damageAmount>0&&go!=__instance.gameObject&&Playing(GameManager.UnsafeInstance)&&
                    !__instance.controlReqlinquished&&!__instance.cState.dead&&!__instance.cState.transitioning&&
-                   !(p.r.Counter&&now>=p.r.GuardStart&&now<p.r.GuardUntil))return false;
+                   !(p.r.Counter&&now>=p.r.GuardStart&&now<p.r.GuardUntil)){
+                    if(go)BreakConch(go.GetComponentInParent<ConchProjectileCollision>());
+                    return false;
+                }
                 // HeroDash sets dashing for both ground and air. CancelDash clears it
                 // synchronously. Never carry a timer into sprint, landing or a cancelled dash.
                 if(__instance==HeroController.UnsafeInstance&&DashProtected(__instance)&&
@@ -1033,13 +1163,14 @@ namespace NineWeave {
                     !state.swimming && !state.isHarpoonDashing;
                 if(kick){
                     if(FromAbove(__instance,go)){
-                        // Refresh jump/dash without leaving the upward bounce active.
+                        // Refresh aerial resources, then replace the host's crest-dependent
+                        // recoil. Keep a clear downward impulse without forcing terminal speed.
                         __instance.Bounce(true);
-                        state.bouncing=false;p.kickJumpUntil=0;
+                        state.bouncing=false;p.RefreshSolMoves();p.kickJumpUntil=0;
                         __instance.RecoilDown();
                         var falling=__instance.GetComponent<Rigidbody2D>();
                         if(falling)falling.linearVelocity=new Vector2(falling.linearVelocity.x,
-                            Mathf.Min(falling.linearVelocity.y,-Mathf.Max(30f,Mathf.Abs(__instance.RECOIL_DOWN_VELOCITY))));
+                            -14f);
                     }else if(!KickBounce(__instance)){
                         var body=__instance.GetComponent<Rigidbody2D>();
                         if(body)body.linearVelocity=new Vector2(body.linearVelocity.x,Mathf.Max(12,body.linearVelocity.y));
@@ -1049,8 +1180,12 @@ namespace NineWeave {
                 if(p.r.LastGuard==GuardResult.Late)p.media.GuardContact(__instance,go,false,kick);
 #endif
                 if(p.r.LastGuard==GuardResult.Late){
-                    if(go&&p.r.Jade(19)&&p.r.Skill(11)&&go.GetComponentInParent<EnemyBullet>())
-                        p.CounterHit(__instance,go,false,now);
+                    if(go){
+                        var shell=go.GetComponentInParent<ConchProjectileCollision>();
+                        if(p.r.Jade(19)&&p.r.Skill(11)&&(shell||go.GetComponentInParent<EnemyBullet>()))
+                            p.CounterHit(__instance,go,kick,now);
+                        else if(shell)BreakConch(shell);
+                    }
                     p.fight.actions.Pose(__instance,kick?"Kick Clash":state.onGround?"Parry Clash":"Air Clash",now,kick?333:500);
                     if(p.fight.actions.Sound!=null)p.fight.actions.Sound("格挡",__instance);
                     p.Notify(kick?"太极踢反弹，回气并累积内伤":"普通格挡，回气并累积内伤");return false;
@@ -1188,6 +1323,9 @@ namespace NineWeave {
             try {
                 long now=clock.ElapsedMilliseconds;
                 var gm=GameManager.UnsafeInstance;
+                // Binding timers must still expire during rolls, cinematics
+                // and other frames on which we skip player combat input.
+                if(fight.Binding)fight.ReleaseHolds();
                 if(probe){CheckMenu(now,gm);return;}
                 // Recovery is independent of combat input, including scripted movement.
                 if(enabledMode&&gm&&player!=null&&player==PlayerData.instance&&gm.IsGameplayScene()&&
@@ -1232,7 +1370,7 @@ namespace NineWeave {
                 if(dead){Progress.RefillExtra();dead=false;atBench=false;}
                 if(enabledMode&&!introPending&&!atBench)ExitGlideForCombat(h);
                 if(!introPending&&Keys.Down(KeyConfig.Toggle.Value)&&Control(h)&&!d.atBench&&!h.cState.dashing&&!h.cState.attacking){
-                    physicalGraceUntil=counterGraceUntil=0;enabledMode=!enabledMode;CancelBow(true);Reset(false);bonusHeal=0;reviveAt=0;
+                    physicalGraceUntil=counterGraceUntil=0;enabledMode=!enabledMode;ClearSolMoves();CancelBow(true);Reset(false);bonusHeal=0;reviveAt=0;
                     if(!enabledMode){
 #if !GAMEPLAY_ONLY
                         media.Restore();
@@ -1279,7 +1417,7 @@ namespace NineWeave {
                     r.ChainUntil=0;
                     return;
                 }
-                fight.TrackGuard(h,now);
+                TickSolMoves(h,now);fight.TrackGuard(h,now);
                 var sprint=Running(h);
                 if(sprint&&!atBench){
                     fight.Sprinting(now,h.VelocityCurrent.x);
@@ -1321,13 +1459,13 @@ namespace NineWeave {
 #endif
                     return;
                 }
-                if(now<guardStop&&r.LastGuard==GuardResult.Counter)return;
+                if((now<guardStop&&r.LastGuard==GuardResult.Counter)||r.Defending(now))return;
                 if(bow.Aiming){TryBow(h,now);return;}
-                if(Drink(h,now))return;
-                if(TryBow(h,now))return;
+                if(!fight.actions.FormLocked(now)&&!r.ChargingGuard&&Drink(h,now))return;
+                if(!fight.actions.FormLocked(now)&&!r.ChargingGuard&&TryBow(h,now))return;
                 string msg=fight.Step(h,d,r,link,now);
                 if(now<r.GuardUntil)GuardArea(h,now);
-                if((GuardRooted(h)||fight.actions.Rooted(now))&&!h.cState.recoiling&&!HostOwnsInput(h)){
+                if((GuardRooted(h)||fight.actions.GroundForm(now)||fight.actions.Rooted(now))&&!h.cState.recoiling&&!HostOwnsInput(h)){
                     var guardBody=h.GetComponent<Rigidbody2D>();
                     if(guardBody)guardBody.linearVelocity=new Vector2(0,guardBody.linearVelocity.y);
                 }

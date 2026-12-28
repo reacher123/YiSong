@@ -144,7 +144,7 @@ class Exporter:
 
 def main():
  p=argparse.ArgumentParser(description=__doc__)
- p.add_argument('--game',type=Path,required=True)
+ p.add_argument('--game',type=Path,default=Path('D:/steam/steamapps/common/Nine Sols'))
  p.add_argument('--output',type=Path,default=Path(os.environ['LOCALAPPDATA'])/'NineWeave/资源验证/本机九日/弓箭')
  args=p.parse_args();ex=Exporter(args.game,args.output)
  modes=[ex.mode('Cloud',62307,'NormalArrow'),ex.mode('Explosion',62310,'ExplodingArrow O_0'),ex.mode('Tracking',62313,'ChasingArrow_0')]
@@ -154,4 +154,3 @@ def main():
  print(json.dumps({'output':str(args.output),'images':len(ex.images),'clips':len(ex.clips),'modes':[{ 'name':m['name'],'main':ex.images[m['main_sprite']]['file'],'renderers':len(m['renderers']),'animations':len(m['animators'])} for m in modes]},ensure_ascii=True))
 
 if __name__=='__main__':main()
-

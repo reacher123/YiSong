@@ -7,6 +7,34 @@ using HarmonyLib;
 
 namespace NineWeave {
     public sealed partial class Mod {
+        // Borrow only Silksong's gameplay camera routing. Do not reuse any
+        // damage profile, freeze the game, vibrate the controller or shake UI.
+        static readonly System.Reflection.FieldInfo cameraRoute=AccessTools.Field(typeof(HeroController),"slightlySaltedCameraRumble");
+        static readonly CameraShakeProfile[] taps=new CameraShakeProfile[3];
+        static int pulseFrame=-1,pulsePriority=-1;
+        internal static void Pulse(HeroController h,int kind){
+            if(!h||CameraShakeManager.ShakeMultiplier<=0||kind<0||kind>=taps.Length)return;
+            if(Time.frameCount==pulseFrame&&kind<=pulsePriority)return;
+            var target=cameraRoute==null?null:cameraRoute.GetValue(h) as CameraShakeTarget;
+            if(target==null||!target.Camera)return;
+            var tap=taps[kind];
+            if(!tap){
+                var magnitude=AccessTools.Field(typeof(CameraShakeProfile),"magnitude");
+                var duration=AccessTools.Field(typeof(CameraShakeProfile),"duration");
+                var decay=AccessTools.Field(typeof(CameraShakeProfile),"decay");
+                if(magnitude==null||duration==null||decay==null)return;
+                tap=ScriptableObject.CreateInstance<CameraShakeProfile>();
+                tap.hideFlags=HideFlags.HideAndDontSave;
+                tap.name="YiSong Impact "+kind;
+                magnitude.SetValue(tap,kind==0?.05f:kind==1?.075f:.095f);
+                duration.SetValue(tap,kind==0?.085f:kind==1?.105f:.125f);
+                decay.SetValue(tap,AnimationCurve.EaseInOut(0,1,1,0));
+                taps[kind]=tap;
+            }
+            if(Time.frameCount==pulseFrame&&pulsePriority>=0)target.Camera.CancelShake(taps[pulsePriority]);
+            pulseFrame=Time.frameCount;pulsePriority=kind;
+            target.Camera.DoShake(tap,h,false,false,false);
+        }
         long bonusHeal,drainCooldown,magnetTick;
         float reviveAt;
         bool kicked;
@@ -74,8 +102,17 @@ namespace NineWeave {
                 }
                 if(!p.r.Counter&&now<p.physicalGraceUntil)return true;
             }
-            if(now<p.counterGraceUntil&&(!p.r.Counter||!h.cState.onGround))return true;
+            // A body or another projectile can win the same physics step.
+            // Recycle subsequent shells without paying a second counter reward.
+            if(now<p.counterGraceUntil){
+                if(multi&&now>=p.r.GuardUntil){
+                    var extraShell=obj.GetComponentInParent<ConchProjectileCollision>();
+                    if(extraShell){BreakConch(extraShell);return true;}
+                }
+                if(!p.r.Counter||!h.cState.onGround)return true;
+            }
             if(!p.r.Skill(12)||!h.cState.onGround)return false;
+            if(!p.r.Counter&&!p.r.ChargingGuard&&now>=p.catchEnd&&now>=p.overlapUntil)return false;
             var target=obj.GetComponentInParent<HealthManager>();
             string ownerName=boss??(tendril?"Lost Lace Boss":null);
             if(ownerName!=null&&(!target||target.name!=ownerName)){
@@ -85,14 +122,24 @@ namespace NineWeave {
                 }
                 if(!target&&boss!=null)return false;
             }
-            if(target&&(target.isDead||target.hp<=0||!target.isActiveAndEnabled))return false;
-            if(!target&&!grab&&!direct&&!obj.GetComponentInParent<EnemyBullet>())return false;
+            // A pooled conch has a Hit/CANCEL/PARRIED wounder on the sprite
+            // and no DamageHero or EnemyBullet. Resolve ownership before rejecting
+            // detached shots. Do not let scenery such as fan hazards award Qi.
+            var conch=multi&&!target?obj.GetComponentInParent<ConchProjectileCollision>():null;
+            if(multi&&!target)target=ShotOwner(obj);
+            if(target&&(target.isDead||(target.hp<=0&&!target.hasSpecialDeath)||!target.isActiveAndEnabled))return false;
+            if(!target&&!grab&&!direct&&!conch&&!obj.GetComponentInParent<EnemyBullet>()&&
+               !(multi&&DetachedCombat(obj)))return false;
             if(!target&&state=="Catch Hero 1"&&!obj.GetComponentInParent<DamageHero>())return false;
-            if(now<p.catchEnd&&(p.lastCatcher==obj||(target&&target==p.lastCatch)))return true;
+            if(now<p.catchEnd&&(p.lastCatcher==obj||(target&&target==p.lastCatch))){
+                if(conch)BreakConch(conch);
+                return true;
+            }
             // A body collider can resolve earlier in the same physics step as its catcher.
             // Preserve the successful counter without awarding qi or injury twice.
             if(target&&target==p.overlapCounter&&now<p.overlapUntil){
                 p.lastCatcher=obj;p.lastCatch=target;p.catchEnd=p.overlapUntil;p.overlapUntil=0;
+                if(conch)BreakConch(conch);
                 if(boss!=null)p.StartCoroutine(StunAfterGrab(target,boss=="Blue Angel",boss.Contains("Lace"),target.transform.position.y));
                 return true;
             }
@@ -109,6 +156,7 @@ namespace NineWeave {
             p.media.GuardContact(h,obj,true,false);
 #endif
             if(target)p.CounterHit(h,target.gameObject,false,now,debt,boss!=null);
+            if(conch)BreakConch(conch);
             if(boss==null){
                 p.Logger.LogInfo("无量化解抓取 "+room+" "+obj.name+" "+entry.Fsm.Name+"/"+state+" 来源="+(target?target.name:"独立捕获体"));
                 return true;
@@ -207,6 +255,7 @@ namespace NineWeave {
         // Multi-wounders call the hero before their later damage check.
         static bool BeforeMultiHit(HutongGames.PlayMaker.FsmState __instance){
             var entry=__instance;
+            if(entry!=null&&!ReferenceEquals(live,null)&&live.fight.Binding)live.fight.BeforePhase(entry.Fsm);
             if(entry==null||entry.Name!="Hit"||!Array.Exists(entry.Transitions,t=>t.EventName=="PARRIED")||
                !Array.Exists(entry.Transitions,t=>t.EventName=="CANCEL")||!BreakState(entry))return true;
             __instance.Fsm.Event("CANCEL");return false;
@@ -436,7 +485,7 @@ namespace NineWeave {
         }
         static void RunSpeed(HeroController __instance,ref float __result){
             var p=Active(__instance);
-            if(p&&p.r.Skill(6)&&__instance.cState.onGround&&__instance.cState.isSprinting&&!__instance.controlReqlinquished)__result*=1.12f;
+            if(p&&p.r.Skill(6)&&__instance.cState.onGround&&__instance.cState.isSprinting&&!__instance.controlReqlinquished)__result*=KeyConfig.SolDash?1.3f:1.12f;
         }
         static void CocoonBefore(HeroController __instance,out bool __state){
             var p=Active(__instance);if(p)p.fight.actions.SaveFinisher(p.clock.ElapsedMilliseconds);
@@ -471,11 +520,14 @@ namespace NineWeave {
             if(p&&p.r.Jade(4))p.bonusHeal=p.clock.ElapsedMilliseconds+1600;
             if(p&&p.r.Jade(5))p.r.Soothe(4);
         }
+        static bool DashPressed(){
+            var keys=SolKeys();return keys!=null&&keys.Dash.WasPressed;
+        }
         bool DownDash(HeroController h){
             var s=h.cState;
-            return r.Jade(3)&&!s.onGround&&!s.wallSliding&&!s.swimming&&!s.recoiling&&!s.isCaptured&&!s.transitioning&&
+            return !KeyConfig.SolDash&&r.Jade(3)&&!s.onGround&&!s.wallSliding&&!s.swimming&&!s.recoiling&&!s.isCaptured&&!s.transitioning&&
                 !fight.Casting&&!drinking&&!r.Holding&&!s.attacking&&!bow.Aiming&&
-                (Keys.Held(KeyCode.DownArrow)||Keys.Held(KeyCode.S))&&Keys.Down(KeyCode.LeftShift);
+                DownInput()&&DashPressed();
         }
         void Passives(HeroController h,long now){
             r.HealthPoints=Math.Max(1,Progress.Hp(player)*24-(int)Math.Round(r.MissingTenths*2.4));
@@ -493,7 +545,7 @@ namespace NineWeave {
             var s=h.cState;
             if(s.onGround)kicked=false;
             if(bonusHeal!=0&&now>=bonusHeal){bonusHeal=0;if(player.health>0&&r.HealTenths(5,Progress.Limit(player)-Progress.Hp(player))!=0)Progress.Heal(h,1);}
-            if(s.recoiling && !s.recoilFrozen && r.Skill(13) && Keys.Down(KeyCode.LeftShift)&&!s.isCaptured&&!h.controlReqlinquished)
+            if(s.recoiling && !s.recoilFrozen && r.Skill(13) && DashPressed()&&!s.isCaptured&&!h.controlReqlinquished)
                 h.CancelDamageRecoil();
             if(!Control(h))return;
             if(DownDash(h)){
@@ -514,7 +566,17 @@ namespace NineWeave {
                 }
             }
         }
-        void ReturnShot(HeroController h,EnemyBullet incoming,Vector2 velocity,double power){
+        // The normal spinning shell is a DamageHero child, whereas the
+        // heavy one is a multi-wounder. Both are recycled by the same event.
+        static void BreakConch(ConchProjectileCollision shell){
+            if(!shell||!shell.isActiveAndEnabled)return;
+            var control=FSMUtility.LocateFSM(shell.gameObject,"Control");
+            if(!control||!control.isActiveAndEnabled)return;
+            var state=control.ActiveStateName;
+            if(state!="Break"&&state!="Break SFX"&&state!="Recycle")
+                control.SendEvent("PROJECTILE BREAK");
+        }
+        void ReturnShot(HeroController h,Component incoming,Vector2 velocity,double power){
             var config=new BowFlightConfig{
                 TerrainMask=(1<<(int)PhysLayers.TERRAIN)|(1<<(int)PhysLayers.SOFT_TERRAIN),
                 EnemyMask=1<<(int)PhysLayers.ENEMIES,CloudMaxTargets=1,
@@ -549,15 +611,87 @@ namespace NineWeave {
             if(!spawned||!live||live.probe)return;
             var tag=spawned.GetComponent<ShotOrigin>();
             if(tag)tag.enemy=null;
-            if(!owner||!spawned.GetComponentInChildren<DamageHero>(true))return;
+            if(!owner)return;
             var enemy=owner.GetComponentInParent<HealthManager>();
             if(!enemy){
                 var parent=owner.GetComponentInParent<ShotOrigin>();
                 if(parent)enemy=parent.enemy;
             }
             if(!enemy||enemy.isDead||enemy.hp<=0||enemy.gameObject==spawned)return;
+            if(!spawned.GetComponentInChildren<DamageHero>(true)&&!spawned.GetComponent<ConchProjectileCollision>()&&
+               !HasCombatWounder(spawned))return;
             if(!tag)tag=spawned.AddComponent<ShotOrigin>();
             tag.enemy=enemy;
+        }
+        // A wounder can live in a prefab template without any serialized Hit
+        // state on the instantiated object. These names are the standalone
+        // combat templates. Steam hazards and fans are deliberately excluded.
+        static readonly HashSet<string> looseAttacks=new HashSet<string>(StringComparer.Ordinal){
+            "cog_dancer_fast_charge","clover_dancer_fast_charge","Tornado_Spin","Clover Dancer Sickle",
+            "BodyWall L","BodyWall R","Husk Item Ambush","Coral Hunter Sickle","Carmelita Sickle",
+            "Cloverstag White Sickle","cog_dancer_blade_sphere","clover_dancer_blade_sphere",
+            "Song Automaton SlashMine","Tormented Trobbio Tornado","Trobbio Tornado","Pollen Shot FQ",
+            "lace_bomb_slash","lace_circle_slash","lace_wild_slash_blade","Lost_Lace_Wake_Tendrils",
+            "Vampire Gnat Sickle","lightning_bola_explode_parent","Angel_Rapid_Shot","abyss_wave"
+        };
+        static string PoolName(string name){
+            // A spawner can instantiate an object already held by the room pool.
+            int end=name.Length;
+            while(end>=7&&String.CompareOrdinal(name,end-7,"(Clone)",0,7)==0)end-=7;
+            return end==name.Length?name:name.Substring(0,end);
+        }
+        static bool DetachedCombat(GameObject obj){
+            for(var t=obj.transform;t;t=t.parent){
+                string name=PoolName(t.name);
+                if(looseAttacks.Contains(name)||name.StartsWith("Hunter Child Sickle",StringComparison.Ordinal))return true;
+            }
+            return false;
+        }
+        // PlayMaker spawns in the game loop. Reuse the scratch list for effects
+        // which have colliders but no DamageHero on their root or children.
+        static readonly List<PlayMakerFSM> wounderParts=new List<PlayMakerFSM>(8);
+        static bool HasCombatWounder(GameObject obj){
+            if(!obj.GetComponentInChildren<Collider2D>(true))return false;
+            try{
+                obj.GetComponentsInChildren(true,wounderParts);
+                foreach(var f in wounderParts){
+                    if(!f)continue;
+                    if(f.FsmTemplate&&f.FsmTemplate.name=="hornet_multi_wounder")return true;
+                    if(f.Fsm==null||f.FsmStates==null)continue;
+                    foreach(var state in f.FsmStates)
+                        if(state!=null&&state.Name=="Hit"&&state.Transitions!=null&&
+                           Array.Exists(state.Transitions,t=>t.EventName=="PARRIED")&&
+                           Array.Exists(state.Transitions,t=>t.EventName=="CANCEL"))return true;
+                }
+                return false;
+            }finally{wounderParts.Clear();}
+        }
+        // Scene-owned attack holders cannot pass through HandleDamagerSpawn.
+        // Pair a verified pattern with its own boss, never the nearest enemy.
+        static string ArenaOwner(string room,string node){
+            switch(room){
+            case "Belltown_Shrine":if(node=="Ground Bells"||node=="Spinner AtkBell")return "Spinner Boss";break;
+            case "Bellway_Centipede_Arena":
+                if(node=="BodyWall L"||node=="BodyWall R"||node=="Drop Bells")return "Giant Centipede Head";
+                break;
+            case "Bone_05_boss":if(node.StartsWith("BoneBeast DropBell",StringComparison.Ordinal)||node.StartsWith("BoneBeast AtkBell",StringComparison.Ordinal))return "Bone Beast";break;
+            case "Library_13":
+                if(node=="Boss Scene Trobbio"||node=="Trobbio Tornado")return "Trobbio";
+                if(node=="Boss Scene TormentedTrobbio"||node=="Tormented Trobbio Tornado")return "Tormented Trobbio";
+                break;
+            case "Cradle_03":if(node=="Rubble Fields"||node=="Spike Floors")return "Silk Boss";break;
+            case "Shellwood_11b_Memory":if(node=="Pollen Shot FQ"||node=="Flower Queen Spike")return "Flower Queen Boss";break;
+            case "Shellwood_18":if(node=="Splinter Queen Gate Spike")return "Splinter Queen";break;
+            case "Clover_19":if(node=="Cloverstag White Sickle")return "Cloverstag White Boss";break;
+            case "Bone_East_18b":if(node=="Barb Traps")return "Bone Hunter Trapper";break;
+            case "Bone_15":case "Bonetown_boss":if(node=="Boulders Battle")return "Skull King";break;
+            case "Memory_Coral_Tower":if(node=="Coral King Shoot Spike"||node=="Coral Spike"||node=="Coral Death Spike"||node=="spear_set")return "Coral King";break;
+            case "Bone_East_12":case "Song_Tower_01":
+                if(node=="lace_bomb_slash"||node=="lace_circle_slash"||node=="lace_wild_slash_blade")
+                    return room=="Bone_East_12"?"Lace Boss1":"Lace Boss2 New";
+                break;
+            }
+            return null;
         }
         static HealthManager ShotOwner(GameObject shot){
             string room=UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
@@ -565,8 +699,12 @@ namespace NineWeave {
             if(tag&&tag.enemy&&!tag.enemy.isDead&&tag.enemy.hp>0&&tag.enemy.isActiveAndEnabled&&tag.enemy.gameObject.scene.name==room)return tag.enemy;
             string expected=null;
             for(var t=shot.transform;t;t=t.parent){
-                string n=t.name;
+                string n=PoolName(t.name);
+                if(expected==null)expected=ArenaOwner(room,n);
                 if(room=="Bay_Cave_10"&&(n.StartsWith("Angel_")||n.StartsWith("BlueAngel")))expected="Blue Angel";
+                if(room=="Abyss_Cocoon"&&(n=="Slam Tendrils"||n=="abyss_wave"))expected="Lost Lace Boss";
+                if(room=="Coral_29"&&(n=="Mega Jelly Zap"||n=="boss_eggshell"||n=="lightning_rod_explode"))expected="Zap Core Enemy";
+                if(room=="Organ_01"&&n=="Fog Damager")expected="Phantom";
                 if(room=="Abyss_Cocoon"&&(n.StartsWith("Abyss Bullet")||n.StartsWith("Abyss Vomit Glob")||n.StartsWith("Lost Lace")||n.StartsWith("Lost_Lace")||n.StartsWith("Lace")||n.StartsWith("lace_")))expected="Lost Lace Boss";
             }
             // Pool FSMs sometimes retain an explicit shooter reference after detachment.
@@ -584,6 +722,7 @@ namespace NineWeave {
             return null;
         }
         void ApplyCounterDebt(HealthManager owner,double amount,double prior){
+            owner=Fight.HealthOf(owner);
             double transfer=Math.Min(prior,Math.Max(0,owner.hp-fight.InjuryOf(owner)-amount));
             fight.WoundEnemy(owner,amount+transfer);
             r.Transferred(transfer);
@@ -601,13 +740,18 @@ namespace NineWeave {
         void CounterHit(HeroController h,GameObject source,bool kick,long now,double beforeTransfer=0,bool forcedStun=false){
             // S24 requires a marked green weak point.
 
-            var projectile=source.GetComponentInParent<EnemyBullet>();
+            var bullet=source.GetComponentInParent<EnemyBullet>();
+            var shell=bullet?null:source.GetComponentInParent<ConchProjectileCollision>();
+            Component projectile=bullet?(Component)bullet:shell;
             double amount=r.CounterPower(false,projectile!=null); // No marked green weak points in this build.
             var owner=source.GetComponentInParent<HealthManager>();
             if(!owner&&r.Counter)owner=ShotOwner(source);
             // GuardStopMs owns the reduced recovery window.
             if(projectile){
-                if(!r.Counter&&!r.Skill(11))return;
+                if(!r.Counter&&!r.Skill(11)){
+                    if(shell)BreakConch(shell);
+                    return;
+                }
                 // OrbitShieldHit zeroes velocity immediately. Preserve the incoming path first.
                 var rb=projectile.GetComponent<Rigidbody2D>();
                 Vector2 returning=rb?-rb.linearVelocity:Vector2.zero;
@@ -621,7 +765,10 @@ namespace NineWeave {
                     }
                     if(r.Skill(11)&&reflected>0&&returning.sqrMagnitude>.001f)
                         ReturnShot(h,projectile,returning,reflected);
-                }finally{projectile.OrbitShieldHit(h.transform);}
+                }finally{
+                    if(shell)BreakConch(shell);
+                    else if(bullet)bullet.OrbitShieldHit(h.transform);
+                }
                 return;
             }
             if(!forcedStun&&owner&&owner.hp>0&&r.LastGuard!=GuardResult.Late){
@@ -659,25 +806,32 @@ namespace NineWeave {
             }
             return true;
         }
-        struct TaggedHit {public int Hp;public bool Blade,Back,Blast,Down,Third;}
+        struct TaggedHit {public HealthManager Pool;public int Hp;public bool Blade,Back,Blast,Down,Third;}
+        internal static void PartRecovery(HeroController h,bool third){
+            var p=Active(h);if(!p)return;
+            double before=p.r.InjuryPoints;p.r.BladeRecovery(third);
+#if !GAMEPLAY_ONLY
+            if(p.r.InjuryPoints<before)p.media.RecoverInjury();
+#endif
+        }
+        internal static void KickLanded(HeroController h){
+            var p=Active(h);
+            if(!p||!p.r.Skill(17)||p.kicked||h.cState.onGround)return;
+            p.kicked=true;p.r.AddQi(1);KickBounce(h);
+            p.fight.actions.Pose(h,"踢中",p.clock.ElapsedMilliseconds,250);
+            if(p.fight.actions.Sound!=null)p.fight.actions.Sound("空中跳",h);
+        }
         static void AfterHit(HealthManager __instance,TaggedHit __state){
-            if(__state.Hp<=0||!__instance||__instance.hp>=__state.Hp)return;
+            if(__state.Hp<=0||!__state.Pool||__state.Pool.hp>=__state.Hp)return;
             var h=HeroController.UnsafeInstance;var p=Active(h);
             if(!p)return;
             var r=p.r;long now=p.clock.ElapsedMilliseconds;
-            if(__state.Blade&&!__state.Down){
-                double before=r.InjuryPoints;r.BladeRecovery(__state.Third);
-#if !GAMEPLAY_ONLY
-                if(r.InjuryPoints<before)p.media.RecoverInjury();
-#endif
-            }
-            if(__state.Down&&r.Skill(17)&&!p.kicked&&!h.cState.onGround){
-                p.kicked=true;r.AddQi(1);KickBounce(h);p.fight.actions.Pose(h,"踢中",now,250);if(p.fight.actions.Sound!=null)p.fight.actions.Sound("空中跳",h);
-            }
+            if(__state.Blade&&!__state.Down)PartRecovery(h,__state.Third);
+            if(__state.Down)KickLanded(h);
             if(__state.Back&&r.Jade(22)&&now>=p.drainCooldown&&p.player.health>0){
                 p.drainCooldown=now+4000;Progress.Heal(h,1);
             }
-            if(__instance.hp<=0&&__state.Hp>0){
+            if(__state.Pool.hp<=0&&__state.Hp>0&&(!__state.Pool.hasSpecialDeath||__state.Pool.isDead)){
                 if(__state.Blade)p.fight.actions.SaveFinisher(now);
                 p.Supply();
 

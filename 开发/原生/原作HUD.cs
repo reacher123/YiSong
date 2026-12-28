@@ -270,9 +270,16 @@ namespace NineWeave {
             if(!h||GenericMessageCanvas.IsActive)return false;
             var s=h.cState;
             if(s.transitioning||s.dead||s.isCaptured||s.hazardDeath||s.hazardRespawning)return false;
-            if(DialogueActive()||s.needolinPlayingMemory)return false;
+            if(DialogueActive())return false;
             // UIMsgProxy.SetIsInMsg locks pickups and inventory during full-screen grants.
             if(PlayerData.instance.disablePause&&CollectableItemPickup.IsPickupPaused&&InventoryPaneInput.IsInputBlocked)return false;
+            // Playing the Needolin temporarily takes away input. Keep the HUD
+            // through the kneel and recovery clips, after real message locks.
+            if(s.needolinPlayingMemory)return true;
+            if(h.controlReqlinquished||s.isInCutsceneMovement||!HudCanvas.IsVisible){
+                var anim=h.GetComponent<tk2dSpriteAnimator>();
+                if(anim&&anim.CurrentClip!=null&&anim.CurrentClip.name.StartsWith("Needolin",StringComparison.Ordinal))return true;
+            }
             if(s.floating||s.umbrellaFloating||s.superDashOnWall||Mod.Running(h))return true;
             if(s.dashing||s.backDashing||s.shadowDashing||s.airDashing||s.superDashing||s.isHarpoonDashing||s.isSprinting||s.isBackSprinting||Mod.HookMotion(h))return true;
             if(s.isInCutsceneMovement)return false;
@@ -280,7 +287,7 @@ namespace NineWeave {
                 !s.recoiling&&!s.recoilFrozen&&!s.wallSliding&&!s.wallClinging&&!s.attacking&&!s.casting&&!s.isUsingSilkSkill)return false;
             if(s.wallSliding||s.wallClinging||s.mantling||s.wallScrambling||s.isUsingSilkSkill||s.attacking||s.casting||s.parrying)return true;
             // HudCanvas.IsVisible is the host FSM flag. It also fades in ordinary traversal.
-            if(!h.controlReqlinquished&&h.CanInput()&&!h.IsInputBlocked()&&!s.needolinPlayingMemory)return true;
+            if(!h.controlReqlinquished&&h.CanInput()&&!h.IsInputBlocked())return true;
             return !s.isPaused&&(!PlayerData.instance.disablePause||HudCanvas.IsVisible||s.recoiling||s.recoilFrozen);
         }
         public void ConcealHost(){ResetStack();concealing=true;if(ready)canvas.SetActive(false);HideHostHud();}

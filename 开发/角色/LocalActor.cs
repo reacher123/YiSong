@@ -6,7 +6,7 @@ using Newtonsoft.Json;
 using UnityEngine;
 using Object=UnityEngine.Object;
 namespace NineWeave {
- public sealed class LocalActor : IDisposable {
+ public sealed partial class LocalActor : IDisposable {
   [Serializable] public class Image { public string file; public int width,height; public float x,y,ppu; }
   [Serializable] public class Box { public float x,y,w,h; public bool enabled,trigger; }
   [Serializable] public class Point { public float x,y; }
@@ -37,6 +37,7 @@ namespace NineWeave {
    foreach(Image x in catalog.images){if(x==null||String.IsNullOrEmpty(x.file)||Path.GetFileName(x.file)!=x.file||x.width<1||x.height<1)throw new InvalidDataException("原作图像索引无效");images[x.file]=x;}
    foreach(Clip x in catalog.clips)if(x!=null&&!String.IsNullOrEmpty(x.name)&&x.duration>0&&x.frames>0&&x.tracks!=null)clips[x.name]=x;
    if(!clips.ContainsKey("Idle"))throw new InvalidDataException("缺少原作待机动作");
+   DrawTravelArt();
    // Load common movement frames before control is handed to the player.
    foreach(string name in new[]{"Idle","RunStart","Run","RunBreak","TurnAround","Jump_2_Fall","ParryDeflect_0","ParryDeflect_1","ParryDeflect_2","ParryAirSpinNormalHit","ParryCounterDeflectAttack","ParryCounterDefense","ParryCounterPrepare","5_FooAttackInitDash","5_FooAttackHit","Jump_1_Jump","Jump_3_FallLoop","Jump_4_FallToGround","AirAttack","AirAttack2","Attack","Attack2","Parry_0","Parry Air"}){
     Clip move;if(clips.TryGetValue(name,out move)&&move.sprites!=null)foreach(string file in move.sprites)LoadSprite(file);
@@ -57,6 +58,14 @@ namespace NineWeave {
     case "一气送气":return "5_FooExplodeAll_一氣貫通";
     case "符咒收势":return air?"FooExplodeRecoveryInAir":"FooExplodeRecovery";
     case "被抓":return "HurtGrabbed";case "钩索起手":return "GrabHookStart";
+    case "上冲蓄势":return "LookingUp";case "上冲起跃":return "GrabHookFlying";case "上冲飞升":return "GrabHookFlying";
+    case "上冲收势":return "Jump_2_Fall";case "上冲触顶":return "HurtInAirKnockBack";
+    case "乘风升空":case "展斗篷":case "收斗篷":case "斗篷滑翔":return "HangInAir";
+    case "抱元守一":return "Hacking";case "收元":return "ChargingFishBallEnd";
+    case "入梦打坐":return "SavePointStay";
+    case "下弦织忆":return "Absorbing";
+    case "起弦":case "收弦":case "拨弦转身":case "演奏":case "低音织弦":case "高音织弦":case "唤兽曲":return "Absorbing";
+    case "攀墙起势":return "WallRunStart";case "紧贴墙面":return "WallStick";case "贴墙二剑":return "WallAttack 2";case "贴墙出剑":return "WallAttack";
     case "蹬墙跳":return "WallJump";case "滑墙":return "WallSlide";case "爬墙":return "WallRun";case "挂边":return "WallGrabLedge";case "攀越":return "WallRunUpLedge";case "受击":case "硬直":return air?"HurtInAirKnockBack":"HurtOnGroundKnockBack";
     case "死亡":case "落入危险":case "触刺":return "Die";case "死亡结束":return "DyingLoop";case "复活":case "复位":return "RespawnGetUp";case "起身":case "苏醒":return "SavePointExit";case "坐下":return "SavePointEnter";case "休息":case "入睡":return "SavePointStay";
     case "拾取":case "进入房间":return "Interact";case "治疗":case "治疗准备":case "治疗完成":case "治疗中断":return "Heal";case "钩索":return "GrabHookFlying";case "投掷":return "Shoot";case "仰视":return "LookedUpLoop";case "俯视":return "LookedDownLoop";default:return null;
@@ -278,11 +287,12 @@ namespace NineWeave {
   }
   void Blend(Clip clip,int frame){
    if(clip.tracks==null)return;
-   foreach(Track t in clip.tracks){if(t==null||t.node<0||t.node>=parts.Length||t.values==null||t.values.Length==0)continue;int w=Mathf.Max(1,t.width),k=Mathf.Clamp(frame,0,t.values.Length/w-1)*w;GameObject go=parts[t.node];dirtyNodes.Add(t.node);SpriteRenderer r=renderers[t.node];if(r&&(t.kind=="position"||t.kind=="scale"||t.kind=="rotation")&&catalog.nodes[t.node].enabled)animatedSprite[t.node]=true;
+   bool needleOnly=clip.name=="Absorbing";
+   foreach(Track t in clip.tracks){if(t==null||t.node<0||t.node>=parts.Length||t.values==null||t.values.Length==0)continue;if(needleOnly&&t.node!=bodyIndex)continue;int w=Mathf.Max(1,t.width),k=Mathf.Clamp(frame,0,t.values.Length/w-1)*w;GameObject go=parts[t.node];dirtyNodes.Add(t.node);SpriteRenderer r=renderers[t.node];if(r&&(t.kind=="position"||t.kind=="scale"||t.kind=="rotation")&&catalog.nodes[t.node].enabled)animatedSprite[t.node]=true;
     if(t.kind=="position"){
      // Root X is already applied to the body by Advance/Lunge. Keep the local Y of the clip.
-     bool moved=t.node==0&&(clip.name=="5_FooAttack_Air"||clip.name=="5_FooAttackInitDash"||clip.name=="5_FooAttackHit"||clip.name=="AttackCharged"||clip.name=="AirChargeAttack"||clip.name=="DodgeAttack");
-     go.transform.localPosition=new Vector3(moved?0:t.values[k],w>1?t.values[k+1]:0,w>2?t.values[k+2]:0)*units[t.node]+originCorrection[t.node];
+     bool moved=t.node==0&&((KeyConfig.SolDash&&(clip.name=="DashRollDodge"||clip.name=="DashRollDodgeInAir"))||((clip.name=="Attack"||clip.name=="Attack2"||clip.name=="Attack3"||clip.name=="Attack3 Charged"||clip.name=="AirAttack"||clip.name=="AirAttack2"||clip.name=="AirAttack3"))||clip.name=="5_FooAttack_Air"||clip.name=="5_FooAttackInitDash"||clip.name=="5_FooAttackHit"||clip.name=="AttackCharged"||clip.name=="AirChargeAttack"||clip.name=="DodgeAttack");
+     go.transform.localPosition=new Vector3(moved?0:t.values[k],KeyConfig.SolDash&&t.node==0&&clip.name=="FastFall"?t.values[1]:w>1?t.values[k+1]:0,w>2?t.values[k+2]:0)*units[t.node]+originCorrection[t.node];
     }
     else if(t.kind=="scale")go.transform.localScale=new Vector3(t.values[k],w>1?t.values[k+1]:1,w>2?t.values[k+2]:1);
     else if(t.kind=="euler"&&w==3)go.transform.localRotation=Quaternion.Euler(t.values[k],t.values[k+1],t.values[k+2]);
@@ -291,7 +301,7 @@ namespace NineWeave {
     else if(t.kind.StartsWith("color_")&&r){animatedSprite[t.node]=true;Color c=r.color;float v=t.values[k];if(t.kind=="color_r")c.r=v;else if(t.kind=="color_g")c.g=v;else if(t.kind=="color_b")c.b=v;else c.a=v;r.color=c;}
     else if(t.kind=="sprite"&&r&&clip.sprites!=null&&clip.sprites.Length>0){animatedSprite[t.node]=true;int ix=Mathf.Clamp(Mathf.RoundToInt(t.values[k]),0,clip.sprites.Length-1);string file=clip.sprites[ix];r.sprite=LoadSprite(file);}
    }
-   foreach(Track t in clip.tracks)if(t!=null&&t.kind=="active"&&t.node>=0&&t.node<parts.Length&&t.values!=null&&t.values.Length>0&&t.values[Mathf.Clamp(frame,0,t.values.Length-1)]>.5f){
+   if(!needleOnly)foreach(Track t in clip.tracks)if(t!=null&&t.kind=="active"&&t.node>=0&&t.node<parts.Length&&t.values!=null&&t.values.Length>0&&t.values[Mathf.Clamp(frame,0,t.values.Length-1)]>.5f){
     for(int i=0;i<parts.Length;i++)if(renderers[i]&&!explicitEnabled[i]&&catalog.nodes[i].enabled&&IsDescendant(i,t.node)){
      if(!animatedSprite[i]&&!renderers[i].sprite)renderers[i].sprite=LoadSprite(catalog.nodes[i].sprite);
      renderers[i].enabled=true;
@@ -300,6 +310,7 @@ namespace NineWeave {
    for(int i=0;i<parts.Length;i++){
     var r=renderers[i];if(!r)continue;
     if(animatedSprite[i]&&!explicitEnabled[i])r.enabled=true;
+    if(i==bodyIndex&&OnWallClip(clip.name))r.flipX=false;
     // The ground clip turns off the wind-up group on frame 11. Keep the
     // outgoing blade visible through its authored alpha fade, without reactivating the impact.
     if((clip.name=="AttackCharged"||clip.name=="AirChargeAttack")&&frame>=11&&catalog.nodes[i].path=="Effect_Attack/ChargeAttack/ChargeAttackSprite"){
@@ -343,6 +354,23 @@ namespace NineWeave {
    Vector3 point;
    return bladePoints.TryGetValue(box,out point)?point:box.bounds.center;
   }
+  readonly List<Collider2D> railFaces=new List<Collider2D>();
+  void TouchRailAbove(Collider2D blade){
+   // An airborne front swing has a lower top edge than a nail upstroke.
+   // Bridge only the last part of the head-to-rail gap. Never enlarge
+   // the combat shape or reach around a corner to a different crate.
+   const float tolerance=.40f;
+   var bounds=blade.bounds;
+   var filter=new ContactFilter2D();filter.SetLayerMask(1<<(int)GlobalEnums.PhysLayers.INTERACTIVE_OBJECT);filter.useTriggers=true;
+   railFaces.Clear();
+   Physics2D.OverlapBox(new Vector2(bounds.center.x,bounds.max.y+tolerance*.5f),new Vector2(bounds.size.x,tolerance),0f,filter,railFaces);
+   foreach(var face in railFaces){
+    if(!face||overlap.Contains(face)||!face.GetComponent<TinkEffect>()||!face.GetComponentInParent<HitSlidePlatform>())continue;
+    if(face.name!="Tinker"||face.bounds.min.y<=bounds.center.y)continue;
+    var separation=blade.Distance(face);
+    if(separation.isValid&&separation.distance<=tolerance&&separation.normal.y<-.65f)overlap.Add(face);
+   }
+  }
   public IList<Collider2D> HitTargets(int combo){
    bladePoints.Clear();targets.Clear();LastHitDiagnostic="角色层级未就绪";if(root==null||!root.activeInHierarchy||catalog==null)return targets;
    string required=combo==4?"HitBoxManager/AttackTop":combo==5?"HitBoxManager/JumpSpinKick":combo==0?"HitBoxManager/ChargedAttackFront":combo==3?"HitBoxManager/Third Attack":"HitBoxManager/AttackFront";
@@ -350,6 +378,7 @@ namespace NineWeave {
        (combo==4?0:(combo==5?1<<(int)GlobalEnums.PhysLayers.BOUNCER:0)|(1<<0)|(1<<8)|(1<<12)|(1<<16)|(1<<17)|(1<<19)|(1<<21)|(1<<25)|(1<<26)|(1<<31)));filter.useTriggers=true;
    for(int i=0;i<hitShapes.Length;i++)if(hitShapes[i]!=null&&catalog.nodes[i].path==required&&parts[i].activeInHierarchy){
     foreach(Collider2D c in hitShapes[i]){if(!c)continue;c.enabled=true;Physics2D.SyncTransforms();overlap.Clear();int count=c.Overlap(filter,overlap);
+     if(swingAir&&combo>=1&&combo<=3){TouchRailAbove(c);count=overlap.Count;}
      var charged=combo==0&&chargedImage>=0?renderers[chargedImage]:null;
      if(charged&&charged.enabled&&charged.sprite&&charged.gameObject.activeInHierarchy){
       // The paid blade lengthens the image, not the authored trigger. Retain
@@ -360,7 +389,7 @@ namespace NineWeave {
       count=Physics2D.OverlapBox(strip,new Vector2(artBounds.size.x,c.bounds.size.y),0,filter,overlap);
      }
      LastHitDiagnostic=parts[i].name+" active="+parts[i].activeInHierarchy+" layer="+c.gameObject.layer+" bounds="+c.bounds+" powered="+PoweredBlade+" art="+(charged?charged.bounds.ToString():"-")+" overlaps="+count+" targets="+string.Join(",",overlap.Select(x=>x.name+":"+x.gameObject.layer));foreach(Collider2D target in overlap)if(target&&target!=c&&!target.transform.IsChildOf(root.transform)&&!targets.Contains(target)){
-      if(combo!=5&&target.gameObject.layer==17&&!target.GetComponent<TinkEffect>()&&!target.GetComponent<HitRigidbody2D>())continue;
+      if(combo!=5&&target.gameObject.layer==17&&!target.GetComponent<TinkEffect>()&&!target.GetComponent<HitRigidbody2D>()&&!Fight.TendrilSensor(target))continue;
       var b=c.bounds;var other=target.bounds;
       if(combo==0&&chargedImage>=0){
        var art=renderers[chargedImage];
@@ -414,6 +443,8 @@ namespace NineWeave {
    string key=Resolve(special,air)??Resolve(category,air)??"Idle";Clip clip;if(!clips.TryGetValue(key,out clip)){key="Idle";clip=clips[key];}
    if(root==null)Build(hero,basis);if(key!=lastKey||(restart&&special!=null)){began=Time.time;lastKey=key;shownFrame=-1;}
    float elapsed=(Time.time-began)/Mathf.Max(.001f,clip.duration);
+   string travel=special??category;
+   if(travel!=lastTravel){travelAt=Time.time;lastTravel=travel;}
    if(special==null&&category=="浮水")elapsed*=.35f;
    if(special==null&&category=="疾泳")elapsed*=1.55f;
    bool charging=special=="剑蓄力"||special=="剑蓄满";
@@ -434,6 +465,7 @@ namespace NineWeave {
    // Both bow preparations reach their held pose at frame 70. The long tail is a hold and exit.
    // The paper group exists only on frames 0..11. Keep its grip while
    // travel starts immediately, then enter the airborne follow-through.
+   frame=TravelFrame(travel,host,clip,frame,phase);
    if(key=="5_FooAttack_Air")frame=ratio<.20f?Mathf.Min(11,Mathf.FloorToInt(ratio*60)):Mathf.Min(clip.frames-1,14+Mathf.RoundToInt((ratio-.20f)*32));
    if(special=="拉弓")frame=Mathf.Min(clip.frames-1,Mathf.RoundToInt(ratio*45));
 
@@ -490,7 +522,12 @@ namespace NineWeave {
     ActiveLayers=0;
     for(int i=0;i<renderers.Length;i++)if(i!=bodyIndex&&renderers[i]&&renderers[i].enabled&&renderers[i].sprite&&renderers[i].color.a>.01f&&parts[i].activeInHierarchy)ActiveLayers++;
    }
-   root.transform.position=foot-new Vector3(0,catalog.floorOffset*.01f*scale,0);root.transform.localScale=new Vector3((facingOverride??hero.cState.facingRight)?scale:-scale,scale,scale);root.SetActive(true);
+   bool face=facingOverride??hero.cState.facingRight;
+   if(!facingOverride.HasValue&&OnWallClip(key)&&hero.touchingWallL!=hero.touchingWallR)face=hero.touchingWallR;
+   root.transform.position=foot-new Vector3(0,catalog.floorOffset*.01f*scale,0);
+   root.transform.localScale=new Vector3(face?scale:-scale,scale,scale);
+   root.transform.localRotation=Quaternion.identity;root.SetActive(true);
+   PresentTravel(hero,travel,key,host,phase,foot,face);
    if(special==null&&(category=="浮水"||category=="游水"||category=="疾泳"||category=="入水"))SurfaceFrame(hero);
    SourceClip=key;SourceFrame=bodyIndex>=0&&renderers[bodyIndex].sprite?renderers[bodyIndex].sprite.name:null;return true;
   }
@@ -577,7 +614,7 @@ namespace NineWeave {
    corpseView.transform.localScale=Vector3.one*scale;
   }
   public void Hide(){foreach(var sr in shellBursts)if(sr)sr.forceRenderingOff=false;shellBursts.Clear();if(collected)Object.Destroy(collected);deflecting=false;deflectIndex=-1;RestoreCorpse();swordState=SwordEffect=null;HealVisible=false;recoveryAt=internalAt=-100;if(root)root.SetActive(false);SourceClip=SourceFrame=lastKey=null;shownFrame=-1;ActiveLayers=0;}
-  public void Detach(){RestoreSwimFrame();RestoreCorpse();dirtyNodes.Clear();initializedPose=false;nocked=null;if(root)Object.Destroy(root);root=null;bodyIndex=shownFrame=-1;parts=null;renderers=null;hitShapes=null;lastKey=null;targets.Clear();overlap.Clear();}
+  public void Detach(){lastTravel=null;capeView=needleView=null;RestoreSwimFrame();RestoreCorpse();dirtyNodes.Clear();initializedPose=false;nocked=null;if(root)Object.Destroy(root);root=null;bodyIndex=shownFrame=-1;parts=null;renderers=null;hitShapes=null;lastKey=null;targets.Clear();overlap.Clear();}
   public void Dispose(){Detach();foreach(Object o in owned)if(o)Object.Destroy(o);owned.Clear();loaded.Clear();images.Clear();clips.Clear();catalog=null;}
  }
 }

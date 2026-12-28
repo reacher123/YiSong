@@ -7,6 +7,7 @@ namespace NineWeave {
         BowRules bow=new BowRules();
         Weave bowTree;
         long drawnAt,nextShot;
+        internal float lastAimAngle;
         Rigidbody2D fixedBow;
         RigidbodyConstraints2D bowLocks;
         TimeManager.TimeControlInstance bowTime;
@@ -67,12 +68,16 @@ namespace NineWeave {
                 bowTime.TimeScale=Mathf.Lerp(1f,.1f,(now-drawnAt)/500f);
                 body.linearVelocity=new Vector2(0,(body.constraints&RigidbodyConstraints2D.FreezePositionY)!=0?0:body.linearVelocity.y);
             }
+            var input=SolKeys();var state=h.cState;
+            int x=input==null?0:(input.Right.IsPressed?1:0)-(input.Left.IsPressed?1:0);
+            int y=input==null?0:(input.Up.IsPressed?1:0)-(input.Down.IsPressed?1:0);
+            if(!state.wallSliding&&x!=0&&state.facingRight!=(x>0)){
+                if(x>0)h.FaceRight();else h.FaceLeft();
+            }
             if(now-drawnAt<ArrowReleaseMs)return true;
             bow.ChargedReady();
-            int x=((Keys.Held(KeyCode.RightArrow)||Keys.Held(KeyCode.D))?1:0)-((Keys.Held(KeyCode.LeftArrow)||Keys.Held(KeyCode.A))?1:0);
-            int y=((Keys.Held(KeyCode.UpArrow)||Keys.Held(KeyCode.W))?1:0)-((Keys.Held(KeyCode.DownArrow)||Keys.Held(KeyCode.S))?1:0);
-            var state=h.cState;
             float angle=BowRules.Aim(x,y,state.facingRight,state.wallSliding?(state.facingRight?-1:1):0);
+            lastAimAngle=angle;
             BowShot shot;
             if(!bow.Release(angle,out shot))return true;
             ReleaseFeet();LastDrawDuration=now-drawnAt;
@@ -84,6 +89,7 @@ namespace NineWeave {
                 sprite=media.Arrow(shot.Profile.Mode);
 #endif
                 var flight=BowProjectile.Spawn(shot,Fight.Origin(h),h.gameObject,settings,sprite,null,Impact,ArrowEnd,null,null);
+                ConnectParts(flight);
                 flights.Add(flight);
 #if !GAMEPLAY_ONLY
                 if(sprite&&media.SourceRenderer){
@@ -105,10 +111,25 @@ namespace NineWeave {
         }
         static BowFlightConfig FlightSettings(HeroController h,BowShot shot){
             return new BowFlightConfig{
-                TerrainMask=(1<<(int)PhysLayers.TERRAIN)|(1<<(int)PhysLayers.SOFT_TERRAIN),EnemyMask=1<<(int)PhysLayers.ENEMIES,
+                TerrainMask=(1<<(int)PhysLayers.TERRAIN)|(1<<(int)PhysLayers.SOFT_TERRAIN),EnemyMask=Fight.Enemies,
                 Speed=shot.Profile.Mode==BowMode.Tracking?22:33,CollisionRadius=.18f,BeamRadius=Mathf.Max(.65f,h.GetComponent<Collider2D>().bounds.extents.y*.9f),MaxDistance=shot.Profile.Mode==BowMode.Tracking?110:18,Lifetime=shot.Profile.Mode==BowMode.Tracking?5f:1.2f,
                 CloudMaxTargets=shot.Profile.Level==3?0:shot.Profile.Level,ExplosionRequiresLineOfSight=true,
                 ExplosionRadius=4.5f+.5f*shot.Profile.Level,TrackingRadius=9,TrackingDegreesPerSecond=600,TrackingSearchInterval=.06f};
+        }
+        void ConnectParts(BowProjectile flight){
+            flight.ResolvePart=box=>Fight.Lamp(box);
+            flight.DamagePart=PartImpact;
+        }
+        void PartImpact(Component part,BowImpact impact){
+            var h=HeroController.UnsafeInstance;
+            if(!h||Active(h)!=this||h.cState.dead||h.cState.transitioning||h.controlReqlinquished||impact.Source!=h.gameObject)return;
+            var hit=new HitInstance{Source=impact.Source,IsHeroDamage=true,IsFirstHit=true,
+                AttackType=AttackTypes.Spell,Multiplier=1,MagnitudeMultiplier=1,
+                Direction=Mathf.Atan2(impact.Direction.y,impact.Direction.x)*Mathf.Rad2Deg,
+                DamageDealt=BowProgress.Damage(impact.Shot,KeyConfig.ArrowTenths),SilkGeneration=HitSilkGeneration.None};
+            if(!Fight.HitLamp(part as PlayMakerFSM,hit)||impact.Explosion)return;
+            if(fight.actions.Sound!=null)fight.actions.Sound(impact.Shot.Profile.Mode==BowMode.Cloud?"穿云命中":"追踪命中",h);
+            if(fight.actions.HitFlash!=null)fight.actions.HitFlash(impact.Position,"YeeAttackHitEnemy");
         }
         void ArrowEnd(BowImpact impact){
             var h=HeroController.UnsafeInstance;
@@ -132,7 +153,7 @@ namespace NineWeave {
                 fight.actions.Sound(impact.Shot.Profile.Mode==BowMode.Cloud?"穿云命中":"追踪命中",h);
             if(hp>0&&(!enemy||enemy.hp<hp)&&fight.actions.HitFlash!=null&&impact.Shot.Profile.Mode!=BowMode.Explosion)
                 fight.actions.HitFlash(center,"YeeAttackHitEnemy");
-            if(hp>0&&(!enemy||enemy.hp<=0))Supply();
+            if(hp>0&&(!enemy||enemy.hp<=0&&(!enemy.hasSpecialDeath||enemy.isDead)))Supply();
         }
     }
 }

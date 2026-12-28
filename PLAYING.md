@@ -1,4 +1,15 @@
-# Playing YiSong 0.1.5
+# Playing YiSong 0.1.9.1
+
+## Interaction tips for the 0.1.9.1 revision
+
+- Strike **rail crates** from the side to slide them across. Swing in the air just beneath a crate to push it up. Use Tai-Chi Kick or Skull Kick on top to push it down. Each crate follows its original rails.
+- To **chain kicks**, bounce from a saw, fan or bell that accepts a downstrike. Steer towards the upper bell at the Citadel and kick a second time. No double jump is needed. Blooms and red bounce pods also work at close range. Approach sharp hazards from above.
+- At a **music box**, stand on the switch, listen to the sequence, then use a sword swing or either kick on each note. One swing plays one note. Step on the switch again to retry a mistake. After three rounds, move to the reward pedestal and press Up.
+- In the **Putrified Ducts**, a sword swing through a fishing line makes the creature retract it. Cutting the line alone leaves its owner unharmed.
+- **Homing arrows** turn along solid surfaces and can reacquire a target during the remaining flight time. Each enemy has a separate hit interval. Walls block tracking.
+- **Unbounded Counter** stops Trobbio's tornado grab. You still need to handle a delayed explosion separately. A bound Beastfly can resume its dive or charge after the bind ends.
+
+To update from either earlier 0.1.9.1 build, close the game and choose Update in the new installer. Keep your settings and saves.
 
 ## Controls
 
@@ -54,3 +65,34 @@ Close both games. Rescan and choose Update in the desired edition. Use Browse to
 - Missing data — verify both game paths. Close Nine Sols and check for an existing loader. Keep the complete setup folder together.
 - Mixed languages — select the matching base game language. An existing ModMenu translation remains under your control.
 - Report the game and mod versions, scene, mode, equipped jades, input sequence and timestamps. Remove personal paths from logs and keep saves private.
+
+# 0.1.8
+
+- 仙步、三元剑可在模组设置中分别切回九日规则，默认均关闭。仙步基础冷却 1 秒，速落玉缩短至 0.75 秒并允许下冲。空冲落地刷新。地面三元剑仅保留招式踏步，空中交替前两剑，最多连击四次。剑伤倍率也适用于乾坤剑。
+- 无量蓄满后可转垫步、贴符或出剑，格挡成功和符爆增加轻微震动。调整爬墙、蓬蓬裙、织忆弦针、上冲、雕像学习动作及隐藏墙交互。牢狱逻辑不变。
+- Two independent Nine Sols options for dodge and sword combat are off by default. Dodge cooldown is 1 s or 0.75 s with the downward dodge jade. Landing refreshes air dodge. Ground slashes step forward without free movement. Air slashes alternate twice. The sword multiplier includes charged strikes.
+- Cancel a prepared counter into a dodge, talisman or slash. Added subtle camera feedback, updated traversal and statue animations, and improved hidden-wall contacts. Prison rules are unchanged.
+
+
+## 无量衔接 · Counter timing
+
+- 缩小蓬蓬裙。三元剑按动作轨迹踏步，乾坤剑修正单位换算。原作三元剑模式支持在收招前短按跳跃。
+- 从持续按住格挡算起，约 333 毫秒进入无量准备。准备第 5 帧前松手取消，第 5 至 10 帧提前松手会在蓄满时释放，第 10 帧起可保持格挡并转垫步、贴符或普攻。松手进入防御后不能立即垫步。保留本模组的无量成功硬直和神手玉接续设置。
+- Smaller glider. Restored sword movement from motion tracks and fixed the charged lunge scale. Nine Sols sword mode buffers jumps through recovery.
+- Hold parry for about 333 ms to start preparing Unbounded Counter. Release before frame 5 to cancel or from frame 5 to 10 to queue the counter. From frame 10, keep holding and dodge, use a talisman or slash to branch out. Releasing into defense commits to it. The existing successful counter recovery and chained counter timing remain in effect.
+
+
+## Movement and aiming in 0.1.9
+
+- Swing while holding jump and steer in the air. With Nine Sols sword mechanics enabled, a jump after the third ground strike starts the first air swing. The four-hit air limit still applies.
+- Aim with movement controls during the draw. Release selects one of eight directions. Neutral fires forward, wall slides fire away from the wall, and homing arrows continue to track after release.
+- With Nine Sols dodge enabled, reverse direction as a roll ends. Keep holding forward and dash to sprint if the skill is unlocked. Downward dodge requires the jade.
+- Yi uses his own sword charge after gliding. The upward launch keeps the native charge audio.
+
+## Combat and traversal in 0.1.9.1
+
+- Tai-Chi Kick now pushes Yi down at 14 units per second after an overhead parry. Hits from below still bounce him up. Both kicks trigger open jaw traps and send a downward nail hit to directional receivers on Library platforms. They also bounce and restore aerial moves when Yi overlaps a red pod or a Shellwood bloom.
+- The HUD stays visible during the downward Needolin performance. The upward launch keeps its throwing pose after the needle leaves Yi's hand.
+- Unbounded Counter stops spinning shells in both Driller encounters and against the smaller shooters. The two Drillers share one internal damage pool. Detonating a talisman on either one settles it once. Heavy shells still require Unbounded Counter.
+- All three arrows and talisman styles can hit the active lanterns and core of the Pyre encounter. Homing arrows can lock onto vulnerable parts and follow Grand Mother Silk across damageable phase transitions.
+- Fixed attack attribution for detached hazards such as Widow's bells. Counter damage goes to the boss that sent the attack.

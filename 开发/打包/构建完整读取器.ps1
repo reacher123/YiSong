@@ -1,4 +1,4 @@
-﻿param([string]$Python=(py -c "import sys;print(sys.executable)"))
+﻿param([string]$Python=(Get-Command python.exe).Source)
 $ErrorActionPreference='Stop'
 $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $out=Join-Path $repo '临时\完整读取器'
@@ -61,4 +61,3 @@ if($LASTEXITCODE){throw '冻结内容核验失败'}
 & (Join-Path $out '完整读取器.exe') --phase notices
 if($LASTEXITCODE){throw '冻结程序自检失败'}
 Get-FileHash -LiteralPath (Join-Path $out '完整读取器.exe') -Algorithm SHA256
-

@@ -1,4 +1,4 @@
-﻿$release='0.1.5'
+﻿$release='0.1.9.1'
 $hashes=Get-Content "$PSScriptRoot\releases.json" -Raw -Encoding UTF8|ConvertFrom-Json
 $flavor=if($English){"$release/en"}else{$release}
 $dll="$PSScriptRoot\安装版本\$flavor\$brand.dll"

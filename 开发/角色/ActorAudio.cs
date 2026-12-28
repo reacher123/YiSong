@@ -28,8 +28,10 @@ namespace NineWeave {
         readonly System.Random random=new System.Random();
         readonly Dictionary<string,List<Cue>> cues=new Dictionary<string,List<Cue>>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<AudioSource,AudioClip[]> overrides=new Dictionary<AudioSource,AudioClip[]>();
-        static readonly string[] channels={"softLanding","hardLanding","jump","takeHit","backDash","dash","dashSilk","updraftIdle","windyIdle","footSteps","wallslide","nailArtCharge","nailArtReady","falling","walljump"};
-        static readonly string[] chinese={"落地","重落地","起跳","受击","后撤","冲刺","丝冲刺","上升气流","风中待机","脚步","滑墙","蓄力","蓄满","下落","蹬墙跳"};
+        // Super Jump shares the host's looping nail-art channels. Yi's
+        // charge and ready cues already have their own sources.
+        static readonly string[] channels={"softLanding","hardLanding","jump","takeHit","backDash","dash","dashSilk","updraftIdle","windyIdle","footSteps","wallslide","falling","walljump"};
+        static readonly string[] chinese={"落地","重落地","起跳","受击","后撤","冲刺","丝冲刺","上升气流","风中待机","脚步","滑墙","下落","蹬墙跳"};
         readonly Dictionary<string,List<AudioClip>> variations=new Dictionary<string,List<AudioClip>>();
         HeroAudioController controller;
         HeroController owner;
@@ -207,7 +209,7 @@ namespace NineWeave {
             string key=charge&&(special=="剑蓄力"||special=="无量准备")?special:special!=null&&cues.ContainsKey(special)?special:cues.ContainsKey(exact)?exact:category;
             // A parry attempt is silent. Only a real damage interception may
             // produce the original perfect / non-perfect impact event.
-            bool contactOnly=special=="踢颅击"||special=="踢中"||special=="贴符"||special=="贴中"||special=="一气送气"||special=="注气"||key=="剑蓄力"||key=="剑蓄满"||key=="格挡"||key=="空中格挡"||key=="精准格挡"||key=="蓄力反击"||key=="引爆"||key=="蓄满";
+            bool contactOnly=category=="上冲蓄势"||special=="踢颅击"||special=="踢中"||special=="贴符"||special=="贴中"||special=="一气送气"||special=="注气"||key=="剑蓄力"||key=="剑蓄满"||key=="格挡"||key=="空中格挡"||key=="精准格挡"||key=="蓄力反击"||key=="引爆"||key=="蓄满";
             // A host pose can wrap underneath a separately timed Yi action.
             if(key!=last||restart&&special==null||phase+.5f<previous)previous=-1;
             else phase=Math.Max(phase,previous);

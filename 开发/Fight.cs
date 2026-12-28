@@ -15,15 +15,23 @@ namespace NineWeave {
             return !h.cState.onGround&&(now<airGuardBuffer||Keys.Down(KeyConfig.Guard.Value));
         }
         public bool WantsSeal(long now){return now<sealBuffer||Keys.Down(KeyConfig.Talisman.Value);}
+        public bool RollCancelInput(HeroController h,Rules r,long now){
+            return (WantsSeal(now)&&r.Qi>0)||now<buffered||Keys.Down(KeyConfig.Attack.Value)||
+                ((h.cState.onGround||r.Skill(10))&&(Keys.Down(KeyConfig.Guard.Value)||now<airGuardBuffer));
+        }
+        public void CancelDefense(HeroController h,Rules r,long now){
+            if(r.GuardHint&&r.ChargingGuard&&actions.Sound!=null)actions.Sound("无量取消",h);
+            r.CancelCounter();resumeGuard=false;heldSince=-1;airGuardBuffer=0;actions.StopFinisher();actions.Pose(h,null,now,0);
+        }
         public void DuringDash(Rules r,long now,HeroController h){
             if(Keys.Down(KeyConfig.Talisman.Value))sealBuffer=now+440;
-            if(!h.cState.onGround&&(!Progress.Campaign||r.Skill(10))&&Keys.Down(KeyConfig.Guard.Value))airGuardBuffer=now+280;
+            if((KeyConfig.SolDash&&h.cState.onGround||!h.cState.onGround&&(!Progress.Campaign||r.Skill(10)))&&Keys.Down(KeyConfig.Guard.Value))airGuardBuffer=now+280;
             if(r.ChargingGuard)r.StopPreparing(false);
             if(Keys.Down(KeyConfig.Attack.Value)&&!r.Holding){dashBuffered=true;buffered=now+440;}
             if(r.Holding&&Keys.Held(KeyConfig.Attack.Value))r.AdvanceSword(Time.deltaTime*1000.0,false);
         }
         const int Wall=(1<<(int)PhysLayers.TERRAIN)|(1<<(int)PhysLayers.SOFT_TERRAIN);
-        const int Enemies=1<<(int)PhysLayers.ENEMIES;
+        internal const int Enemies=(1<<(int)PhysLayers.ENEMIES)|(1<<(int)PhysLayers.INTERACTIVE_OBJECT);
         Collider2D primary,second,third;
         bool variable;
         long castStart;
@@ -40,7 +48,7 @@ namespace NineWeave {
         const float Reach=5.4f,DashSeconds=.25f;
         HealthManager crossed;
         static Collider2D ValidBox(Collider2D c,HealthManager owner){
-            if(c&&c.isActiveAndEnabled&&Enemy(c)==owner)return c;
+            if(c&&c.isActiveAndEnabled&&(owner?Enemy(c)==owner:Lamp(c,true)!=null))return c;
             if(!owner||owner.isDead||!owner.isActiveAndEnabled)return null;
             foreach(var candidate in owner.GetComponentsInChildren<Collider2D>())
                 if(candidate.enabled&&Enemy(candidate)==owner)return candidate;
@@ -81,12 +89,41 @@ namespace NineWeave {
             public RigidbodyConstraints2D owned;
             public tk2dSpriteAnimator anim;
             public float end;
-            public void Release(){
-                if(body)body.constraints&=~owned;
+            public Vector2 velocity;
+            public RigidbodyType2D bodyType;
+            public HutongGames.PlayMaker.Fsm controller;
+            public HutongGames.PlayMaker.FsmState phase;
+            public void Release(bool resumeMotion){
+                if(body){
+                    var locks=body.constraints;
+                    body.constraints=locks&~owned;
+                    // Some bosses set their dive velocity once and wait for a
+                    // collision. Unity zeros locked axes. Preserve new recoil,
+                    // host-owned constraints and any subsequent phase change.
+                    if(resumeMotion&&target&&target.isActiveAndEnabled&&!target.isDead&&target.hp>0&&
+                       body.bodyType==bodyType&&body.simulated&&owned!=0&&
+                       (controller==null||controller.ActiveState==phase)){
+                        var v=body.linearVelocity;
+                        var axes=owned&locks;
+                        if((axes&RigidbodyConstraints2D.FreezePositionX)!=0&&Mathf.Abs(v.x)<.001f)v.x=velocity.x;
+                        if((axes&RigidbodyConstraints2D.FreezePositionY)!=0&&Mathf.Abs(v.y)<.001f)v.y=velocity.y;
+                        body.linearVelocity=v;
+                    }
+                }
                 if(anim&&anim.Paused)anim.Resume();
             }
         }
         readonly List<Hold> holds=new List<Hold>();
+        public bool Binding{get{return holds.Count!=0;}}
+        public void BeforePhase(HutongGames.PlayMaker.Fsm controller){
+            // Release before the next movement state writes a one-shot impulse.
+            // Hit, sound and stun counters running on other FSMs do not end a bind.
+            if(controller==null)return;
+            for(int i=holds.Count-1;i>=0;i--){
+                var slot=holds[i];if(slot.controller!=controller)continue;
+                holds.RemoveAt(i);slot.Release(false);
+            }
+        }
         static readonly System.Reflection.FieldInfo big=HarmonyLib.AccessTools.Field(typeof(HealthManager),"bigEnemyDeath");
         public int BindCount{get;private set;}
         public float BindDuration{get;private set;}
@@ -109,7 +146,10 @@ namespace NineWeave {
             var b=target.GetComponent<Rigidbody2D>();
             var a=target.GetComponentInChildren<tk2dSpriteAnimator>();
             var lockState=new Hold{target=target,body=b,end=Time.time+seconds};
+            var control=FSMUtility.LocateFSM(target.gameObject,"Control");
+            if(control&&control.isActiveAndEnabled){lockState.controller=control.Fsm;lockState.phase=control.Fsm.ActiveState;}
             if(b&&b.bodyType!=RigidbodyType2D.Static){
+                lockState.velocity=b.linearVelocity;lockState.bodyType=b.bodyType;
                 lockState.owned=RigidbodyConstraints2D.FreezePosition&~b.constraints;
                 b.linearVelocity=Vector2.zero;b.constraints|=lockState.owned;
             }
@@ -120,12 +160,11 @@ namespace NineWeave {
             for(int i=holds.Count-1;i>=0;i--){
                 var f=holds[i];
                 if(all||!f.target||f.target==retiring||f.target.isDead||!f.target.isActiveAndEnabled||Time.time>=f.end){
-                    f.Release();holds.RemoveAt(i);
+                    holds.RemoveAt(i);f.Release(true);
                 }
             }
         }
         public void TickFlow(HeroController h,PlayerData d,Rules r,long now){
-            ReleaseHolds();
             for(int i=pending.Count-1;i>=0;i--){
                 var f=pending[i];if(now<f.due)continue;
                 pending.RemoveAt(i);
@@ -136,6 +175,7 @@ namespace NineWeave {
                     hit|=Burst(h,c==f.first?ValidBox(c,f.owner):c,r,f.damage,f.paid);
                 }
                 if(hit&&r.Jade(21))Retrieve(d);
+                if(hit)Mod.Pulse(h,2);
                 if(hit&&actions.Sound!=null)actions.Sound("引爆"+f.paid,h);
             }
         }
@@ -166,14 +206,14 @@ namespace NineWeave {
                 if(firstFrame){
                     float radius=175.6f*unit;
                     foreach(var c in Physics2D.OverlapCircleAll(origin,radius,Enemies)){
-                        if(!Enemy(c)||c.transform.IsChildOf(h.transform))continue;
+                        if(!Vital(c)||c.transform.IsChildOf(h.transform))continue;
                         var pt=c.ClosestPoint(origin);float dist=(pt-origin).sqrMagnitude;
                         if(dist>radius*radius||dist>=best||Physics2D.Linecast(origin,pt,Wall))continue;
                         best=dist;primary=c;
                     }
                 }
                 foreach(var c in Physics2D.OverlapBoxAll(origin+dir*span*.5f,new Vector2(span,100*unit),0,Enemies)){
-                    if(!Enemy(c)||c.transform.IsChildOf(h.transform))continue;
+                    if(!Vital(c)||c.transform.IsChildOf(h.transform))continue;
                     var pt=c.ClosestPoint(origin);float dist=(pt-origin).sqrMagnitude;
                     if(Vector2.Dot(pt-origin,dir)<-.001f||dist>=best||Physics2D.Linecast(origin,pt,Wall))continue;
                     best=dist;primary=c;
@@ -236,9 +276,65 @@ namespace NineWeave {
             var b=h.GetComponent<Collider2D>();
             return b && b.enabled ? (Vector2)b.bounds.center : (Vector2)h.transform.position;
         }
+        // A Pyre lantern is a PlayMaker damage receiver, not a HealthManager.
+        // Match only the live hook collider, never the decorative cage, pods,
+        // inactive phase, pickups or the other 19-layer world interactions.
+        internal static PlayMakerFSM Lamp(Collider2D box,bool attached=false){
+            if(!box||!box.isActiveAndEnabled||box.gameObject.layer!=(int)PhysLayers.INTERACTIVE_OBJECT||
+               box.name!="Collider"||!box.CompareTag("Recoiler"))return null;
+            var parent=box.transform.parent;
+            if(!parent||!parent.parent||parent.parent.name!="Wisp Pyre Effigy")return null;
+            bool core=parent.name=="Core";
+            if(!core&&!parent.name.StartsWith("Brazier Arm ",StringComparison.Ordinal))return null;
+            var receiver=FSMUtility.LocateFSM((core?parent.parent:parent).gameObject,core?"Take Damage":"wisp_brazier_arm");
+            if(!receiver||!receiver.isActiveAndEnabled||receiver.Fsm.ActiveState==null)return null;
+            var hp=receiver.FsmVariables.FindFsmInt("HP");
+            if(hp==null||hp.Value<=0||(!attached&&!Responder(receiver)))return null;
+            return receiver;
+        }
+        static ReceivedDamageProxy Responder(PlayMakerFSM fsm){
+            if(!fsm||!fsm.isActiveAndEnabled||fsm.Fsm.ActiveState==null)return null;
+            foreach(var a in fsm.Fsm.ActiveState.Actions){
+                var rec=a as HutongGames.PlayMaker.Actions.ReceivedDamageBase;
+                if(rec==null||!rec.Enabled||rec.sendEvent==null||rec.sendEvent.Name!="DAMAGED")continue;
+                var go=rec.Target.GetSafe(rec);
+                if(go)return go.GetComponent<ReceivedDamageProxy>();
+            }
+            return null;
+        }
+        internal static bool HitLamp(PlayMakerFSM lamp,HitInstance hit){
+            var responder=Responder(lamp);
+            if(!responder||!responder.isActiveAndEnabled||hit.DamageDealt<=0)return false;
+            // Manual spell hits are rejected by ReceivedDamageBase. Keep the actual
+            // attack type and let the host subtract HP, wobble and advance phases.
+            hit.IsFirstHit=true;hit.IsManualTrigger=false;
+            ownHits++;
+            try{return responder.Hit(hit).response!=IHitResponder.Response.None;}
+            finally{ownHits--;}
+        }
+        // HealthManager.Hit subtracts from SendDamageTo for secondary
+        // bodies (e.g. Driller B). Keep poses and colliders on the struck
+        // body, but share injury, payment and per-swing identity.
+        internal static HealthManager HealthOf(HealthManager body){
+            return body&&body.SendDamageTo?body.SendDamageTo:body;
+        }
+        internal static Component Vital(Collider2D c,bool attached=false){
+            if(!c)return null;
+            return c.gameObject.layer==(int)PhysLayers.ENEMIES?(Component)HealthOf(Enemy(c)):Lamp(c,attached);
+        }
+        internal static Component BladeTarget(Collider2D c){
+            var enemy=Enemy(c);return enemy?(Component)HealthOf(enemy):Lamp(c);
+        }
+        // Some stage props sit under a monster or carry a zero-HP manager
+        // for visual feedback. Never use their trigger as an enemy hurtbox.
+        internal static bool TendrilSensor(Collider2D box){
+            return box.gameObject.layer==(int)PhysLayers.HERO_ATTACK&&box.name=="Attack Detector"&&
+                box.transform.parent&&box.transform.parent.name=="Tendril"&&box.GetComponent<PlayMakerTriggerEnter2D>();
+        }
         internal static HealthManager Enemy(Collider2D box) {
             if(!box || !box.isActiveAndEnabled)return null;
             var hm=box.GetComponentInParent<HealthManager>();
+            if(hm&&((hm.hp<=0&&hm.GetComponent<BouncePod>())||TendrilSensor(box)))return null;
             return hm && hm.isActiveAndEnabled && !hm.isDead ? hm : null;
         }
         internal static Collider2D Find(HeroController h,float range,Collider2D skip,Collider2D skip2=null) {
@@ -248,9 +344,9 @@ namespace NineWeave {
             var targets=Physics2D.OverlapBoxAll(center,new Vector2(range,2.8f),0,Enemies);
             float best=float.MaxValue;
             Collider2D picked=null;
-            var previous=Enemy(skip);var other=Enemy(skip2);
+            var previous=Vital(skip,true);var other=Vital(skip2,true);
             foreach(var box in targets) {
-                var hm=Enemy(box);
+                var hm=Vital(box);
                 if(!hm || hm==previous || hm==other || hm.transform.IsChildOf(h.transform)) continue;
                 var p=box.ClosestPoint(a);
                 float d=(a-p).sqrMagnitude;
@@ -262,7 +358,8 @@ namespace NineWeave {
         [ThreadStatic] internal static int ownHits;
         internal static bool Hit(HeroController h,Collider2D box,int amount,bool attachedSeal=false,float stun=0) {
             var hm=Enemy(box);
-            if(!hm)return false;
+            var lamp=hm?null:Lamp(box);
+            if(!hm&&!lamp)return false;
             var a=Origin(h);var p=box.ClosestPoint(a);
             // Once attached, damage originates on the marked enemy. Only the initial
             // sweep and unmarked strikes require a clear path from the hero.
@@ -270,6 +367,7 @@ namespace NineWeave {
             var hit=new HitInstance{ Source=h.gameObject,IsHeroDamage=true,IsFirstHit=true,
                 AttackType=stun>0&&!attachedSeal?AttackTypes.Nail:AttackTypes.Spell,IsNailTag=stun>0&&!attachedSeal,StunDamage=stun,DamageDealt=amount,Direction=p.x>=a.x?0:180,Multiplier=1,
                 MagnitudeMultiplier=1,SilkGeneration=HitSilkGeneration.None};
+            if(lamp)return HitLamp(lamp,hit);
             ownHits++;
             try{return hm.Hit(hit).response==IHitResponder.Response.DamageEnemy;}
             finally{ownHits--;}
@@ -279,24 +377,27 @@ namespace NineWeave {
         public void ClearInjuries(){injuries.Clear();}
         public void Forget(HealthManager target){injuries.Remove(target);}
         public double InjuryOf(HealthManager target){
+            target=HealthOf(target);
             double amount;
             return target&&target.isActiveAndEnabled&&!target.isDead&&injuries.TryGetValue(target,out amount)?amount:0;
         }
         public void WoundEnemy(HealthManager target,double amount){
+            target=HealthOf(target);
             if(target&&amount>0)injuries[target]=Math.Min(Math.Max(0,target.hp),InjuryOf(target)+amount);
         }
         public bool Bursting {get;private set;}
         bool Burst(HeroController h,Collider2D c,Rules r,int damage,int level){
             var target=Enemy(c);
-            if(!target)return false;
+            if(!target&&!Lamp(c))return false;
             var center=c.bounds.center;
             bool hit;
             Bursting=true;
             // Restore our animator and body locks before the host enters its death FSM.
-            ReleaseHolds(target);
-            int before=target.hp;
-            try{hit=Hit(h,c,damage+(int)Math.Round(InjuryOf(target),MidpointRounding.AwayFromZero),true);
-                if(hit&&(!target||target.hp<before))Forget(target);
+            if(target)ReleaseHolds(target);
+            var pool=HealthOf(target);
+            int before=pool?pool.hp:0;
+            try{hit=Hit(h,c,damage+(int)Math.Round(InjuryOf(pool),MidpointRounding.AwayFromZero),true);
+                if(hit&&before>0&&(!pool||pool.hp<before))Forget(pool);
             }finally{Bursting=false;}
             if(hit&&Impact!=null)Impact(center,level);
             
@@ -322,7 +423,8 @@ namespace NineWeave {
             if(!h.cState.onGround&&now-heldSince>Rules.PrepareAt)heldSince=now-Rules.PrepareAt;
         }
         public string StartGuard(HeroController h,Rules r,Link link,long now){
-            if(guardFrame==Time.frameCount)return null;
+            if(guardFrame==Time.frameCount||actions.ParryLocked(now)||r.Defending(now))return null;
+            actions.ExitForm(now,r);
             guardFrame=Time.frameCount;
 
                 if(h.cState.swimming||(!h.cState.onGround&&Progress.Campaign&&!r.Skill(10)))return null;
@@ -360,7 +462,7 @@ namespace NineWeave {
                     if(stopped){FinishCast();return "贴符落空";}
                     return null;
                 }
-                if(!Enemy(primary)){
+                if(!Vital(primary,true)){
                     var replacement=ValidBox(primary,crossed);
                     if(!replacement){FinishCast();return "目标已离开";}
                     Unmark(primary);primary=replacement;
@@ -400,14 +502,27 @@ namespace NineWeave {
                 if(last)hit|=Burst(h,last,r,damage,power);
                 if(hit&&r.Jade(21))Retrieve(d);
                 if(hit){
+                    Mod.Pulse(h,2);
                     if(refill&&ReturnArrow!=null)ReturnArrow(from);
                     actions.Pose(h,"符咒收势",now,200);
                     if(actions.Sound!=null)actions.Sound("引爆"+power,h);
                 }
                 return hit?"符咒引爆":"目标已离开";
             }
+            long guardBufferEnd=airGuardBuffer;
             bool guardHeld=Keys.Held(KeyConfig.Guard.Value);
-            bool guardDown=(h.cState.onGround||!Progress.Campaign||r.Skill(10))&&(Keys.Down(KeyConfig.Guard.Value)||(!h.cState.onGround&&now<airGuardBuffer));airGuardBuffer=0;
+            bool guardDown=(h.cState.onGround||!Progress.Campaign||r.Skill(10))&&(Keys.Down(KeyConfig.Guard.Value)||now<airGuardBuffer);airGuardBuffer=0;
+            if(actions.FormLocked(now)&&!(guardDown&&!actions.ParryLocked(now))){
+                if(Keys.Down(KeyConfig.Guard.Value))airGuardBuffer=now+160;
+                else if(guardDown)airGuardBuffer=guardBufferEnd;
+                if(r.Holding){
+                    if(Keys.Held(KeyConfig.Attack.Value))r.AdvanceSword(Time.deltaTime*1000.0,h.VelocityCurrent.x==0f);
+                    else r.Holding=false;
+                }
+                if(Keys.Down(KeyConfig.Attack.Value))buffered=now+190;
+                if(Keys.Down(KeyConfig.Talisman.Value))sealBuffer=now+280;
+                return null;
+            }
             // Player.ParryCounterCheck checks IsPressed and a 0.33333..1.4 second hold.
             // Continue charging without granting another perfect block on landing.
             if(resumeGuard&&guardHeld&&heldSince>=0&&!guardDown&&h.cState.onGround&&
@@ -422,15 +537,23 @@ namespace NineWeave {
                 r.StopPreparing(false);r.GuardHint=false;
                 if(actions.Sound!=null)actions.Sound("无量取消",h);
             }
-            if(r.ChargingGuard&&(!h.cState.onGround||h.cState.dashing||Keys.Down(KeyConfig.Attack.Value)||Keys.Down(KeyConfig.Talisman.Value))){
-                bool toFoo=h.cState.onGround&&!h.cState.dashing&&(Keys.Down(KeyConfig.Talisman.Value));
+            if(r.ChargingGuard&&guardHeld&&now-r.GuardStart>=Rules.PrepareAt){
+                if(Keys.Down(KeyConfig.Attack.Value))buffered=now+160;
+                if(Keys.Down(KeyConfig.Talisman.Value))sealBuffer=now+160;
+                if(now-r.GuardStart>=Rules.ReadyAt)r.CounterReady(now,true,link.Frame,Rules.ReadyAt);
+            }
+            if(r.ChargingGuard&&(!h.cState.onGround||h.cState.dashing||
+                (((!guardHeld&&now-r.GuardStart<Rules.PrepareAt)||r.CanBranchCounter(now,guardHeld))&&
+                (now<buffered||Keys.Down(KeyConfig.Attack.Value)||(WantsSeal(now)&&r.Qi>0))))){
+                bool toFoo=h.cState.onGround&&!h.cState.dashing&&WantsSeal(now)&&r.Qi>0;
+                resumeGuard=false;
                 r.StopPreparing(toFoo);
                 if(!toFoo&&r.GuardHint&&actions.Sound!=null)actions.Sound("无量取消",h);
             }
             if(r.ChargingGuard&&!r.GuardHint&&now-r.GuardStart>=Rules.ReadyAt){
                 r.GuardHint=true;actions.ConfirmSound(h);
             }
-            bool abort=r.ChargingGuard&&!guardHeld&&now-r.GuardStart>=Rules.PrepareAt&&now-r.GuardStart<Rules.ReadyAt;
+            bool abort=r.ChargingGuard&&!guardHeld&&now-r.GuardStart>=Rules.PrepareAt&&now-r.GuardStart<Rules.EnterBufferAt;
             if(abort&&actions.Sound!=null)actions.Sound("无量取消",h);
             if(r.CounterReady(now,guardHeld,link.Frame,Rules.ReadyAt)){
                 actions.Pose(h,"Parry Stance Flash",now,850);
@@ -438,8 +561,8 @@ namespace NineWeave {
                 return "无量反击";
             }
             if(guardDown)return StartGuard(h,r,link,now);
-            if(r.ChargingGuard&&!Keys.Down(KeyConfig.Talisman.Value))return null;
-            if(r.Counter&&now<r.GuardUntil)return null;
+            if(r.ChargingGuard)return null;
+            if(r.Defending(now))return null;
             if(Keys.Down(KeyConfig.Talisman.Value))sealBuffer=now+280;
             bool cast=now<sealBuffer;
             bool flow=cast&&r.Style==1;
@@ -459,7 +582,7 @@ namespace NineWeave {
                     float chargeRange;
                     int chargeDamage=r.ReleaseCharge(now,link.Charge,link.Recovery,low,out chargeRange);
                     actions.StopCharge();
-                    if(chargeDamage>0){actions.Swing(h,now,(chargeDamage*KeyConfig.BladeTenths+5)/10,chargeRange,r.Combo);return "乾坤剑";}
+                    if(chargeDamage>0){actions.Swing(h,now,Rules.SwordDamage(chargeDamage,KeyConfig.BladeTenths),chargeRange,r.Combo);return "乾坤剑";}
                 }else if((r.Access&2)!=0&&now>=r.NextHit){
                     if(r.Instant || r.SwordTime(now)>link.Charge)actions.Charge(h,r.ChargeReady(now,link.Charge),now);
                 }
@@ -477,7 +600,7 @@ namespace NineWeave {
                 Suspend(h);
                 variable=adjust;castStart=now+windup;
                 direction=h.cState.facingRight?1:-1;travel=0;travelLimit=Reach;crossed=null;stopped=swing=false;attached=0;
-                actions.StopCharge();actions.InterruptBlade();sealBuffer=buffered=0;automatic=flow;power=cost;lastDot=0;r.Holding=false;
+                actions.ExitForm(now,r);actions.StopCharge();actions.InterruptBlade();sealBuffer=buffered=0;automatic=flow;power=cost;lastDot=0;r.Holding=false;
                 flowStart=castStart;until=castStart+FlowDelay;
                 Advance(h,r,now);
                 return variable?"收放自如":flow?"行云流水":"一气贯通 · 按住 "+KeyConfig.Label(KeyConfig.Talisman.Value);
@@ -485,10 +608,10 @@ namespace NineWeave {
             if(now>=buffered)return null;
             buffered=0;
             bool air=!h.cState.onGround;
-            bool kick=air&&r.Skill(17)&&(Keys.Held(KeyCode.S)||Keys.Held(KeyCode.DownArrow));
+            bool kick=air&&r.Skill(17)&&Mod.DownInput();
             if(kick)r.ComboEnd=0;
             float range;
-            int amount=r.PressAttack(now,link.Recovery,low,out range);
+            int amount=KeyConfig.SolSword&&!kick?r.PressForm(now,link.Recovery,low,air,h.cState.wallSliding||h.cState.wallClinging,out range):r.PressAttack(now,link.Recovery,low,out range);
             if(amount<=0)return null;
             if(kick){
                 r.Holding=false;r.ComboEnd=0;
@@ -496,8 +619,8 @@ namespace NineWeave {
                 if(actions.Sound!=null){actions.Sound("空中跳",h);actions.Sound("踢颅击",h);}
                 return "踢颅击";
             }
-            bool sprint=dashBuffered&&(!air||now-lastSprint<100);
-            if(r.Combo==0||(!sprint&&r.Combo>=1&&r.Combo<=3))amount=(amount*KeyConfig.BladeTenths+5)/10;
+            bool sprint=!KeyConfig.SolSword&&dashBuffered&&(!air||now-lastSprint<100);
+            if(r.Combo==0||(!sprint&&r.Combo>=1&&r.Combo<=3))amount=Rules.SwordDamage(amount,KeyConfig.BladeTenths);
             actions.Swing(h,now,amount,range,r.Combo);
             if(sprint){dashBuffered=false;actions.DodgeSlash(now-lastSprint<450?sprintSpeed:h.VelocityCurrent.x);return "冲刺斩";}
             return r.Combo==0?"乾坤剑":"三元剑 · "+r.Combo;

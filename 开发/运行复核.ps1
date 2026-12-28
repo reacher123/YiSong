@@ -1,4 +1,4 @@
-﻿param([string]$Audit)
+param([string]$Audit)
 $ErrorActionPreference='Stop'
 $scope=[System.Runtime.Loader.AssemblyLoadContext]::new("WeaveCheck",$true)
 try{

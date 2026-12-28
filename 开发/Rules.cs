@@ -23,6 +23,44 @@ namespace NineWeave {
         public int Selection, Pending=-1;
         public long ConfirmUntil;
         public int Qi,Combo;
+        // PlayerAttackState.count is distinct from the displayed sword number.
+        // Its two aerial pairs never pass through the paid ground finisher.
+        int attackIndex;
+        public bool AirSwordSpent {get;private set;}
+        public void RefillAirSword(){AirSwordSpent=false;}
+        public void ResetForms(){attackIndex=0;AirSwordSpent=false;}
+        public static int SwordDamage(int unscaled,int tenths){return (unscaled*tenths+5)/10;}
+        public static int RollCooldownMs(bool jade){return jade?750:1000;}
+        public const int RollInputBufferMs=160;
+        public static int RollFrames(bool air,bool down){return down?15:air?16:15;}
+        public static bool CanRoll(bool airborne,bool spent,bool cooldown,bool down,bool jade){
+            return (airborne&&down&&jade)||(!cooldown&&(!airborne||!spent));
+        }
+        public int PressForm(long now,int recovery,bool low,bool air,bool wall,out float reach){
+            reach=0;
+            if((air&&!wall&&AirSwordSpent)||!Begin(now))return 0;
+            if(now>=ComboEnd)attackIndex=0;
+            int which;
+            if(wall){which=1+(attackIndex&1);attackIndex=which%2;}
+            else if(air){
+                which=1+(attackIndex&1);attackIndex++;
+                if(attackIndex>=4){attackIndex=0;AirSwordSpent=true;}
+            }else{
+                if(attackIndex>=3)attackIndex=0;
+                which=attackIndex+1;attackIndex=which%3;
+            }
+            int result=Strike(now,recovery,low,false,true,out reach,which);
+            // ResetAttackPoseTime runs after leaving the current attack.
+            ComboEnd=now+(which==3?667:334)+300;
+            return result;
+        }
+        public void FormExit(long now){if(ComboEnd!=0)ComboEnd=now+300;}
+        public bool Defending(long t){return Counter&&GuardUntil!=0&&t<GuardStart+667;}
+        public bool CanBranchCounter(long t,bool held){return ChargingGuard&&held&&t-GuardStart>=ReadyAt&&t-GuardStart<CancelAt;}
+        public void CancelCounter(){
+            StopPreparing(false);Counter=GuardHint=false;
+            GuardUntil=PerfectUntil=NextGuard=ChainUntil=0;
+        }
         // Keep fractions in each denomination, so every extra pickup has its authored value.
         readonly int[] carry=new int[5];
         public int DropCount(int kind,int count){
@@ -88,7 +126,7 @@ namespace NineWeave {
         }
         public int VariableCost(long held,int prepaid=0){return held<250?0:Math.Min(Math.Min(Qi+prepaid,Skill(33)?5:4),1+(int)Math.Min(4,(held-250)/200));}
         // Player.ParryCounterCheck then ParryCounterPrepare event 2 at frame 10.
-        public const int PrepareAt=333,CancelAt=PrepareAt+1250,ReadyAt=500,BaseDefenseMs=333;
+        public const int PrepareAt=333,EnterBufferAt=417,ReadyAt=500,PostLockAt=1667,CancelAt=1833,BaseDefenseMs=333;
         public static int ExtraGuardMs;
         public static int DefenseMs {get{return BaseDefenseMs+ExtraGuardMs;}}
         public void StopPreparing(bool forTalisman){
@@ -97,12 +135,13 @@ namespace NineWeave {
         }
         public bool CounterReady(long now,bool held,int frame,int charge){
             if(!ChargingGuard||!Skill(12))return false;
-            // ParryCounterPrepare, cancel event F75 after entry.
+            // ParryCounterPrepare events at 5 (buffer), 10 (ready), 80 (lock) and 90 (done).
             if(now-GuardStart>=CancelAt){StopPreparing(false);GuardHint=false;return false;}
             if(now-GuardStart>=charge&&Skill(35)&&!borrowTried){
                 borrowTried=true;if(BorrowedUntil==0&&Qi<MaxQi){AddQi(1);BorrowedUntil=long.MaxValue;}
             }
-            if(held)return false;
+            if(held||now-GuardStart>=PostLockAt||
+                (now-GuardStart>=EnterBufferAt&&now-GuardStart<charge))return false;
             StopPreparing(false);
             if(now-GuardStart<charge)return false;
             Counter=true;GuardStart=now;GuardUntil=PerfectUntil=now+DefenseMs;NextGuard=now+667;return true;
@@ -179,7 +218,7 @@ namespace NineWeave {
             Holding=false; Instant=false; GuardUntil=NextGuard=NextHit=ComboEnd=0;
             StopPreparing(false);Counter=GuardHint=false;ChainUntil=0;
             GuardStart=PerfectUntil=pressureUntil=0;pressure=0;borrowTried=false;LastGuard=GuardResult.Miss;
-            Combo=0;Cancel(); if(clearQi){Qi=Injury=0;HalfMissing=false;BorrowedUntil=0;Saved=false;}
+            ResetForms();Combo=0;Cancel(); if(clearQi){Qi=Injury=0;HalfMissing=false;BorrowedUntil=0;Saved=false;}
         }
         public void ResumeGuard(long now){
             GuardStart=now-PrepareAt;GuardUntil=PerfectUntil=0;
@@ -198,6 +237,12 @@ namespace NineWeave {
             pressureUntil=now+frame*35;
             PerfectUntil=now+frame*(6-pressure*2)+ExtraGuardMs;
             GuardUntil=now+frame*10+ExtraGuardMs;NextGuard=now+frame*22;return true;
+        }
+        // Successful traversal is not a whiff or a combat parry. Allow the
+        // next input immediately without granting Qi, counter links or i-frames.
+        public void FinishPogo(){
+            GuardUntil=PerfectUntil=NextGuard=pressureUntil=0;pressure=0;
+            StopPreparing(false);
         }
         public bool Block(long now,bool normal,int incoming=1) {
             // PlayerParryState.AccurateParry: incoming * ChipDamageRatio (62258, .5) / 2.
@@ -243,8 +288,9 @@ namespace NineWeave {
             bool heavy=ChargeReady(now,charge);Holding=false;
             return Strike(now,recovery,low,heavy,false,out reach);
         }
-        int Strike(long now,int recovery,bool low,bool heavy,bool nativeTiming,out float reach) {
-            Combo=heavy?0:now<ComboEnd?Combo%3+1:1;
+        int Strike(long now,int recovery,bool low,bool heavy,bool nativeTiming,out float reach,int form=0) {
+            Combo=heavy?0:form!=0?form:now<ComboEnd?Combo%3+1:1;
+            if(heavy)attackIndex=0;
             ComboEnd=now+recovery*2;
             if(!heavy&&Jade(14)){recovery=recovery*3/4;HurtPoints(5,now);}
             NextHit=now+(heavy || Combo==3?recovery:recovery/2);

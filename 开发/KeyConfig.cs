@@ -14,7 +14,9 @@ namespace NineWeave {
         public static ConfigEntry<KeyCode> Toggle;
 
         static ConfigFile config;
-        internal static ConfigEntry<bool> Recoil;
+        internal static ConfigEntry<bool> Recoil,OriginalDash,OriginalSword;
+        internal static bool SolDash {get{return OriginalDash!=null&&OriginalDash.Value;}}
+        internal static bool SolSword {get{return OriginalSword!=null&&OriginalSword.Value;}}
         internal static ConfigEntry<float> Window,Blade,Arrow,CounterProtection;
         internal static int CounterProtectionMs=400;
         internal static int BladeTenths=15,ArrowTenths=15;
@@ -124,6 +126,8 @@ namespace NineWeave {
         public static void Bind(ConfigFile file) {
             config=file;
             Recoil=file.Bind("九日融合/战斗","是否开启格挡击退",true,"开启后地面格挡和无量成功时会被击退，关闭保持原手感");
+            OriginalDash=file.Bind("九日融合/战斗","是否还原九日的仙步机制",false,"按九日的仙步位移、冷却和落地刷新规则冲刺。速落玉可向下冲刺并缩短冷却。");
+            OriginalSword=file.Bind("九日融合/战斗","是否还原九日的三元剑机制",false,"地面出剑时限制走动，按招式时间衔接。空中交替使用前两剑，最多四击。");
             CounterProtection=file.Bind("九日融合/战斗","无量反击保护时间",.40f,new ConfigDescription("成功后保护 0.30～0.52 秒，每档 0.01 秒，仅限战斗伤害与抓取",new AcceptableValueRange<float>(.30f,.52f)));
             CounterProtection.SettingChanged+=(s,e)=>Tune();
             Window=file.Bind("九日融合/战斗","格挡窗口增加",.05f,new ConfigDescription("0～0.10 秒，每档 0.01 秒，影响普通格挡、太极踢和无量反击",new AcceptableValueRange<float>(0f,.1f)));

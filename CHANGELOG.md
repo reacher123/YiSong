@@ -1,3 +1,65 @@
+# 0.1.9.1
+
+## 机关与战斗修订版 / Interaction and combat revision
+
+版本号沿用 **0.1.9.1**。关闭游戏后运行对应语言的管理程序，选择更新。首版和补充版均可直接更新。本次无需新建存档。
+
+- 太极踢和踢颅击可借机枢核心的电锯、滑箱和有下劈反应的风扇弹起。踢中机关后可立即衔接下一脚，圣堡钟道上方的两口钟可连续通过。踢空仍有间隔，踢机关不增加气力。
+- 补上地下捷径的分离式电锯、回升中的碾压器、带轮灯、珊瑚石、音叉、吊饵和海湾孢子的原生下劈反应。孢子本体可以借力，爆炸仍有危险。
+- 三元剑可推动低语书库滑箱。紧贴箱底时可用空中挥剑把箱子向上推。平砍腐殖渠的钓索会让怪物收绳，单独砍到绳子不会伤到本体。
+- 用三元剑、太极踢或踢颅击敲响音乐盒。每击只奏一个音，敲错后可重新踩压板。音序、解锁动画和机心部件由游戏原本的谜题控制。
+- 修复定身玉让兽蝇停在空中的问题。定身结束后恢复尚未结束的动作，换招时保留新动作的速度。
+- 寻影箭接触地面后会转向，仍可重新锁敌。修复飞进大型目标后只造成一次伤害的问题。保留 5 秒追踪时限、同一目标约 0.30 秒的命中间隔和原来的每段伤害。
+- 复核普通和苦痛特罗比奥的小旋风。无量反击可化解抓取，另起的延迟爆炸仍需单独应对。
+
+This update keeps version **0.1.9.1**. Close the game, run the installer for your preferred language and choose Update. Both earlier 0.1.9.1 builds can be updated in place. Existing saves work.
+
+- Tai-Chi Kick and Skull Kick can bounce off Cogwork saws, sliding crates and fans with a downward nail response. A successful traversal kick lets you kick the next bell immediately. A miss still has recovery. Scenery grants no Qi.
+- Downward kicks also work on the split-trigger shortcut saws, rising presses, wheeled lamps, coral rocks, the tuning fork, hanging lures and saltspores. You can kick the spore itself. Its explosion is still dangerous.
+- Use a sword swing on the side of a Whispering Vaults crate, or an airborne swing just below it to push it upward. Striking a hanging lure in the Putrified Ducts retracts the line without damaging its owner.
+- A sword swing or either kick plays one note per attack in the music boxes. Step on the plate to retry a missed sequence. The game still handles the puzzle and Cogheart Piece reward.
+- A bound Savage Beastfly can resume its dive. A new move keeps its own velocity when the previous move ends during a bind.
+- Homing arrows turn on contact with solid ground and can find a target again. They can hit a large enemy repeatedly while inside its hurtbox. The five-second lifetime, per-hit damage and 0.30-second interval per target are unchanged.
+- Verified Unbounded Counter against tornadoes in both Trobbio fights. A later explosion is a separate attack.
+
+## 先前的补充版 / Earlier 0.1.9.1 update
+
+- 补充版保留受伤后无敌期间的场景踢击，气球沿用原生牵引和上升。可从第一版 0.1.9.1 直接更新。
+- This revision keeps traversal kicks active during damage immunity and uses the native balloon lift. The installer recognizes the first 0.1.9.1 build.
+
+- 太极踢挡住上方及斜上方攻击后，下压初速度调整为每秒 14 个游戏单位。从下方袭来的攻击仍会让羿向上反弹。太极踢和踢颅击可触发张开的捕鼠夹。支持图书馆滑动平台的原生下劈判定。与猎人小径的红团子或甲木林的花苞重合时，两种踢击都能弹起并刷新空中动作。
+- 下弦针演奏时保留羿的界面。上冲抛针后继续起跃，避免短暂切回蓄力姿势。
+- 两场螺蝇战和普通、重型吐刺敌人都能用无量反击化解旋刃。双螺蝇共用内伤，贴中任一只都能结算，同一笔内伤只扣一次。重刺的多段抓取仍需无量反击。
+- 炽焰之父的小灯和核心在可受击时接受三种弓箭、三种贴符和剑招。寻影箭能锁定亮起的受击部位，也能追踪仍处于可受击阶段的丝母。
+- 修正黑寡妇召唤物等独立攻击的来源识别。格挡反击的内伤计入对应首领。
+
+- Tai-Chi Kick now pushes Yi down at 14 units per second after an overhead parry. Hits from below still bounce him up. Both kicks trigger open jaw traps and send a downward nail hit to directional receivers on Library platforms. They also bounce and restore aerial moves when Yi overlaps a red pod or a Shellwood bloom.
+- The HUD stays visible during the downward Needolin performance. The upward launch keeps its throwing pose after the needle leaves Yi's hand.
+- Unbounded Counter stops spinning shells in both Driller encounters and against the smaller shooters. The two Drillers share one internal damage pool. Detonating a talisman on either one settles it once. Heavy shells still require Unbounded Counter.
+- All three arrows and talisman styles can hit the active lanterns and core of the Pyre encounter. Homing arrows can lock onto vulnerable parts and follow Grand Mother Silk across damageable phase transitions.
+- Fixed attack attribution for detached hazards such as Widow's bells. Counter damage goes to the boss that sent the attack.
+
+# 0.1.9
+
+- 修正持续跳跃反复取消空中剑的问题，补上第三剑起跳接空中普攻、上升气流、下弦织忆和上冲蓄势动作。羿的蓄剑与大黄蜂的织针蓄力分开。
+- 拉弓时跟随共用方向键，离弦时确定八方向射线。仙步模式修正反向衔接与空冲结束后的下落，速落玉下冲移除宿主的冲刺光效。
+- Holding jump no longer cancels air attacks. Added updraft, memory performance and charged launch poses. Yi uses his own sword charge while gliding.
+- Aim with shared movement controls during the draw. Release sets the eight-way firing direction. Adjusted reversals and falling after Nine Sols dodges. Removed the duplicate host dash effect on downward dodges.
+
+# 0.1.8
+
+- 缩小蓬蓬裙。三元剑按动作轨迹踏步，乾坤剑修正单位换算。原作三元剑模式支持在收招前短按跳跃。
+- 从持续按住格挡算起，约 333 毫秒进入无量准备。准备第 5 帧前松手取消，第 5 至 10 帧提前松手会在蓄满时释放，第 10 帧起可保持格挡并转垫步、贴符或普攻。松手进入防御后不能立即垫步。保留本模组的无量成功硬直和神手玉接续设置。
+- Smaller glider. Restored sword movement from motion tracks and fixed the charged lunge scale. Nine Sols sword mode buffers jumps through recovery.
+- Hold parry for about 333 ms to start preparing Unbounded Counter. Release before frame 5 to cancel or from frame 5 to 10 to queue the counter. From frame 10, keep holding and dodge, use a talisman or slash to branch out. Releasing into defense commits to it. The existing successful counter recovery and chained counter timing remain in effect.
+
+# 0.1.7
+
+- 仙步、三元剑可在模组设置中分别切回九日规则，默认均关闭。仙步基础冷却 1 秒，速落玉缩短至 0.75 秒并允许下冲。空冲落地刷新。地面三元剑仅保留招式踏步，空中交替前两剑，最多连击四次。剑伤倍率也适用于乾坤剑。
+- 无量蓄满后可转垫步、贴符或出剑，格挡成功和符爆增加轻微震动。调整爬墙、蓬蓬裙、织忆弦针、上冲、雕像学习动作及隐藏墙交互。牢狱逻辑不变。
+- Two independent Nine Sols options for dodge and sword combat are off by default. Dodge cooldown is 1 s or 0.75 s with the downward dodge jade. Landing refreshes air dodge. Ground slashes step forward without free movement. Air slashes alternate twice. The sword multiplier includes charged strikes.
+- Cancel a prepared counter into a dodge, talisman or slash. Added subtle camera feedback, updated traversal and statue animations, and improved hidden-wall contacts. Prison rules are unchanged.
+
 # 0.1.5
 
 - Restore full gain for distinct simultaneous Yi sounds. Keep duplicate suppression for identical clips within 45 ms.
