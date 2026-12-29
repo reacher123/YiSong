@@ -2,7 +2,7 @@
 
 # Manual setup from Nexus Mods
 
-This guide covers the **Silk YiSong 0.1.9.1** plugin. The lightweight package needs one local preparation pass, even with a mod manager. For guided setup use the [GitHub installer](install.en.md).
+This guide covers the **Silk YiSong 0.1.9.1 - Input Fix** plugin. The lightweight package needs one local preparation pass, even with a mod manager. For guided setup use the [GitHub installer](install.en.md).
 
 ## 1　Requirements
 
@@ -17,7 +17,7 @@ Install the following packages and their dependencies for Silksong. These are th
 
 ## 2　Copy the folder
 
-Open [Nexus Files](https://www.nexusmods.com/hollowknightsilksong/mods/1658?tab=files), find **Silk YiSong 0.1.9.1** and choose **Manual download**. Extract and copy the entire `plugins/YiSong` folder into `BepInEx/plugins`. Keep all the files in Prepare.
+Open [Nexus Files](https://www.nexusmods.com/hollowknightsilksong/mods/1658?tab=files), find **Silk YiSong 0.1.9.1 - Input Fix** and choose **Manual download**. Extract and copy the entire `plugins/YiSong` folder into `BepInEx/plugins`. Keep all the files in Prepare.
 
 ```text
 Hollow Knight Silksong/
@@ -42,7 +42,11 @@ py -3.14 -m venv "$env:LOCALAPPDATA\YiSong\venv"
 & "$env:LOCALAPPDATA\YiSong\venv\Scripts\python.exe" -B -X utf8 .\Prepare.py
 ```
 
-Select these files in order. Wait until you see **Ready** before starting Silksong from Steam or launching the modded profile.
+**The third command opens five Windows file dialogs, one at a time.** Select one file and click Open in each dialog. The title shows the step number and filename. If a window is behind the terminal, use Alt + Tab.
+
+1. In Steam, right-click Nine Sols and choose Manage → Browse local files. Select NineSols.exe from that directory.
+2. In a clean extracted BepInEx x64 pack, open BepInEx → core and choose BepInEx.dll. Go back up two folders and choose winhttp.dll next to the BepInEx folder.
+3. Select the two downloaded tools in the order below. Keep the ZIP intact. Return to PowerShell and wait for **Ready** before launching Silksong. If you cancelled a dialog, rerun the third command.
 
 | # | File | Source |
 | --- | --- | --- |

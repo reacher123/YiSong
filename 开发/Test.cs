@@ -101,10 +101,31 @@ class Tests {
             bool released=r.CounterReady(t,false,l.Frame,500);
             Must(released==(t>=500&&t<1667),"无量释放窗口 "+t);
             if(t==417||t==499)Must(r.CounterReady(500,false,l.Frame,500),"无量松手缓冲");
-            if(released)Must(r.Defending(t+666)&&!r.Defending(t+667),"防御结束");
+            if(released){
+                r.EndCounterRecovery(t+666);
+                Must(r.Defending(t+666)&&!r.Defending(t+667),"防御结束");
+                r.EndCounterRecovery(t+667);
+                Must(!r.Counter&&!r.GuardHint&&r.GuardUntil==0,"后摇不残留无量状态");
+            }
         }
         r.Reset(true);r.Guard(0,l.Frame);r.CounterReady(530,true,l.Frame,500);
         Must(r.Qi==1,"临时气");r.CancelCounter();Must(r.Qi==0&&!r.ChargingGuard,"取消退回临时气");
+        int writes=0;
+        var seal=new Rules();
+        seal.Sync(new Weave{Flags=63,Learned=68719471296L});
+        seal.SaveSupplies=delegate { writes++; };
+        foreach(int cost in new[]{1,2,3,4,5}){
+            seal.Reset(true);seal.Qi=5;seal.Bottles=0;seal.MedicineProgress=0;writes=0;
+            seal.ReserveCast(1);
+            Must(seal.DisplayQi==5&&seal.Qi==4&&writes==0,"起手不闪扣");
+            if(cost>1)seal.ReserveCast(cost-1);
+            Must(seal.DisplayQi==5&&seal.Qi==5-cost&&seal.MedicineProgress==0,"注气保持显示 "+cost);
+            seal.SettleCast();seal.SettleCast();
+            Must(seal.DisplayQi==5-cost&&seal.Bottles==cost/4&&seal.MedicineProgress==cost%4&&writes==1,"收势结算一次 "+cost);
+        }
+        seal.Qi=2;seal.ReserveCast(1);seal.Reset(false);seal.SettleCast();
+        Must(seal.DisplayQi==1&&seal.Qi==1&&writes==2,"取消仍然只结算一次");
+        seal.ReserveCast(1);seal.Reset(true);Must(seal.DisplayQi==0&&writes==3,"死亡清除贴符预留");
         Console.WriteLine("通过 "+count+" 项规则检查");
     }
 }

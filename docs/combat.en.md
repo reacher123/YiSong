@@ -4,7 +4,9 @@
 
 ## First exchange
 
-Face the enemy and tap <kbd>O</kbd> just before contact. A successful parry gives Qi. An early one may leave red internal damage. Wait for an opening, move close and hold <kbd>H</kbd> through the detonation of your starting Qi Blast. A missed attempt still costs one Qi.
+Face the enemy and tap <kbd>O</kbd> just before contact. A successful parry gives Qi. An early one may leave red internal damage. Wait for an opening, move close and hold <kbd>H</kbd> through the detonation of your starting Qi Blast. One Qi is reserved at the start. The HUD settles the full cost at the end, even on a miss or early cancel, which costs one Qi.
+
+After learning Unbounded Counter, hold Parry during a heal or the recovery of the previous counter. Keep holding until the charge cue, then release. Buffering a hold does not grant a free parry or change the Divine Hand chain window.
 
 Your internal damage recovers over time. Medicine fills missing health first, then spends any healing left on internal damage. A talisman detonation converts the enemy's internal damage into a hit. Remember to finish the exchange after a counter.
 

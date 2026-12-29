@@ -17,7 +17,7 @@ To update from either earlier 0.1.9.1 build, close the game and choose Update in
 |---|---|---|
 | Parry | O | Face the incoming hit. Hold on the ground and release at full charge for Unbounded Counter. |
 | Attack | J | Tap for three cuts, hold and release for Charged Strike. Attack down in the air for Skull Kick. |
-| Talisman | H | Costs 1 Qi at startup even on a miss. Channel or release according to style. |
+| Talisman | H | The meter updates at the end. Missing still costs 1 Qi. Channel or release according to style. |
 | Cycle style | N | Switch between learned styles. |
 | Heal | U | Stand still. Interruption consumes the dose. |
 | Bow | Y | A tap completes the draw and shoots automatically. |

@@ -458,7 +458,7 @@ namespace NineWeave {
                 if(pair.Key.Contains("/ParryCharge/ParryBalls/")){
                     int index=qiIndices[pair.Key];
                     bool fill=pair.Key.EndsWith("/Fill",StringComparison.Ordinal);
-                    pair.Value.enabled=index<rules.MaxQi&&(!fill||index<rules.Qi);
+                    pair.Value.enabled=index<rules.MaxQi&&(!fill||index<rules.DisplayQi);
                 }
             }
         }

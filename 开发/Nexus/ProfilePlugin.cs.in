@@ -1,0 +1,23 @@
+using System;
+using System.IO;
+using BepInEx;
+using UnityEngine;
+[assembly:System.Reflection.AssemblyVersion("@VERSION@")]
+[BepInPlugin("local.yisong","YiSong","@VERSION@")]
+public sealed class YiProfile : BaseUnityPlugin {
+ internal static YiProfile Instance;
+ internal BepInEx.Logging.ManualLogSource LogSource {get{return Logger;}}
+ internal static string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"YiSong","Profile");
+ void Awake(){
+  Instance=this;
+  string local=Path.Combine(Paths.ConfigPath,"YiSong");
+  if(File.Exists(Path.Combine(local,"paths.txt")))Home=local;
+  var lang=Config.Bind("General","Language","Auto",new BepInEx.Configuration.ConfigDescription("Auto, English or Chinese. Restart after changing. 修改后重启。",new BepInEx.Configuration.AcceptableValueList<string>("Auto","English","Chinese"))).Value;
+  if(!File.Exists(Path.Combine(Home,"paths.txt"))){
+   Logger.LogWarning("See README.md and run YiSong/Prepare/Prepare.py first. 请按说明运行 Prepare.py 准备资源。");return;
+  }
+  var zh=lang=="Chinese"||(lang=="Auto"&&System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="zh");
+  try{gameObject.AddComponent(zh?typeof(YiZh.Mod):typeof(YiEn.Mod));}
+  catch(Exception e){Logger.LogError(e);}
+ }
+}

@@ -2,7 +2,7 @@
 
 # 从 Nexus Mods 手动安装
 
-仅适用于 **Silk YiSong 0.1.9.1** 轻量插件。它不含安装器和游戏素材。第一次使用必须在本机准备资源，模组管理器下载也要完成这一步。想少装工具，选 [GitHub 安装器](install.md)。
+仅适用于 **Silk YiSong 0.1.9.1 - Input Fix** 轻量插件。它不含安装器和游戏素材。第一次使用必须在本机准备资源，模组管理器下载也要完成这一步。想少装工具，选 [GitHub 安装器](install.md)。
 
 ## 1　检查环境
 
@@ -17,7 +17,7 @@
 
 ## 2　放好插件目录
 
-从 [Nexus Files](https://www.nexusmods.com/hollowknightsilksong/mods/1658?tab=files) 找到 **Silk YiSong 0.1.9.1**，选择 **Manual download**。解压后将 `plugins/YiSong` 整个文件夹复制到游戏的 `BepInEx/plugins`。核对下面的目录层级，并保留 Prepare 中的全部文件。
+从 [Nexus Files](https://www.nexusmods.com/hollowknightsilksong/mods/1658?tab=files) 找到 **Silk YiSong 0.1.9.1 - Input Fix**，选择 **Manual download**。解压后将 `plugins/YiSong` 整个文件夹复制到游戏的 `BepInEx/plugins`。核对下面的目录层级，并保留 Prepare 中的全部文件。
 
 ```text
 Hollow Knight Silksong/
@@ -42,7 +42,11 @@ py -3.14 -m venv "$env:LOCALAPPDATA\YiSong\venv"
 & "$env:LOCALAPPDATA\YiSong\venv\Scripts\python.exe" -B -X utf8 .\Prepare.py
 ```
 
-按下面的次序选择文件。如果打开的是文件选择框，请先完成选择，等窗口显示 **准备完成 / Ready** 再从 Steam 启动《丝之歌》。
+**第三行运行后会打开 Windows 文件选择框。** 前两行只负责安装环境。每个窗口只选一个文件，按右下角的「打开」继续。标题中的 1/5 到 5/5 表示进度。若窗口没有浮到最前，用 Alt + Tab 找到对应编号。
+
+1. 在 Steam 库中右键《九日》，选择「管理 → 浏览本地文件」。在第一个选择框进入这个文件夹，选择 NineSols.exe。
+2. 打开干净的 BepInEx x64 解压目录，进入 BepInEx → core 选择 BepInEx.dll。第三个窗口回到解压目录顶层，选择和 BepInEx 文件夹并列的 winhttp.dll。
+3. 在下载目录分别选择下表的两个工具。最后一个文件直接选 ZIP。选完后回到 PowerShell，等待出现 **Ready / 准备完成** 再启动《丝之歌》。取消选择后，可重新执行第三行。
 
 | # | 文件 / File | 位置 / Source |
 | --- | --- | --- |

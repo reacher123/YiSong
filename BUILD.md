@@ -1,4 +1,4 @@
-﻿# Local build / 本机构建
+# Local build / 本机构建
 
 Windows x64, PowerShell 7, Windows PowerShell 5.1, .NET Framework 4.x compiler and Python 3.14 with the py launcher. Build against your local Steam copies of both games and a compatible BepInEx 5 installation. Tested on Silksong 1.1.33502 with support retained for 1.1.33404. Work from the repository root.
 
@@ -18,3 +18,13 @@ For plugin development alone run ./开发/build.ps1 -Installed -Common $common a
 ## 中文
 
 仅编译插件需要两款游戏、本地 BepInEx、编译器和上列两张自备图片。打包还需准备读取器依赖、原始许可资料和干净的前置目录。项目按清单校验版本，不会自动联网获取依赖。构建脚本拒绝覆盖已有发布目录。完整构建前确认输入文件权限和版本，详细限制见 [NOTICE.md](NOTICE.md)。
+
+## Nexus plugin / N 网轻量版
+
+The bilingual plugin uses the same combat sources as the installers. First compile the English sources with the command above and `-English`. Supply your own 256 × 256 PNG at `开发/Nexus/icon.png`. From the repository root run the command below. The plugin and its preparation scripts are packaged separately from the local installer.
+
+双语插件与安装器使用同一套战斗代码。先用上面的插件编译命令加 `-English` 生成英文源文件，自备 256 × 256 的图标放在 `开发/Nexus/icon.png`。在仓库根目录运行下面的命令。资源准备方法见 [N 网安装说明](docs/nexus.md)。
+
+```powershell
+py -3.14 -X utf8 开发/Nexus/package.py $common CHANGELOG.md
+```

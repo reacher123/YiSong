@@ -229,7 +229,7 @@ namespace NineWeave {
                     BindEnemy(primary,r.Jade(7));
                     if(second)BindEnemy(second,r.Jade(7));
                     if(third)BindEnemy(third,r.Jade(7));
-                    if(automatic){if(power>1)r.PayCast(power-1);}
+                    if(automatic){if(power>1)r.ReserveCast(power-1);}
                     else until=attached+HitEnd+(variable?1584:AllStrike);
                 }
             }
@@ -259,12 +259,15 @@ namespace NineWeave {
                 suspended.linearVelocity=Vector2.zero;
             }
         }
+        Rules castingRules;
         void FinishCast(){
+            var settled=castingRules;castingRules=null;
             if(suspended)suspended.constraints&=~ownedAxes;
             suspended=null;
             Unmark(primary);Unmark(second);Unmark(third);
             attached=releasing=0;actions.Cancel();sealBuffer=buffered=0;dashBuffered=false;primary=second=third=null;
             variable=false;until=0;automatic=false;
+            if(settled!=null)settled.SettleCast();
         }
         public void Cancel(bool keepFlow=false){
             heldSince=-1;resumeGuard=false;airGuardBuffer=0;if(!keepFlow)ReleaseHolds(null,true);
@@ -415,10 +418,12 @@ namespace NineWeave {
         int guardFrame=-1;
         long heldSince=-1;
         bool resumeGuard;
-        public void TrackGuard(HeroController h,long now){
+        public void TrackGuard(HeroController h,long now,bool locked){
             if(!Keys.Held(KeyConfig.Guard.Value)){heldSince=-1;resumeGuard=false;return;}
             if(heldSince<0)heldSince=now;
-            if(!h.cState.onGround||Keys.Down(KeyConfig.Attack.Value)||h.cState.attacking)
+            // Like Player.ParryCounterCheck, remember IsPressed during an action
+            // that consumes this frame. Never replay WasPressed or a jade chain.
+            if(locked||Casting||!h.cState.onGround||Keys.Down(KeyConfig.Attack.Value)||h.cState.attacking)
                 resumeGuard=true;
             if(!h.cState.onGround&&now-heldSince>Rules.PrepareAt)heldSince=now-Rules.PrepareAt;
         }
@@ -485,13 +490,12 @@ namespace NineWeave {
                     power=dots;releasing=now;until=now+VariableStrike;
                 }
                 if(!held&&releasing==0&&now<until){
-                    // Cancel before the explode state costs one Qi in PlayerFooAttackState.OnStateExit.
-                    // The starting Qi was already paid.
+                    // PlayerFooAttackState.OnStateExit spends the reserved Qi even on a whiff.
                     FinishCast();return "贴符中断";
                 }
                 if(now<until)return null;
                 if(power<=0||r.Qi<power-1){FinishCast();return "蓄气中断";}
-                if(power>1)r.PayCast(power-1);
+                if(power>1)r.ReserveCast(power-1);
                 var target=primary;var extra=second;var last=third;
                 int damage=r.Blast(power,false,variable);
                 bool refill=!variable&&power==3&&r.Skill(34)&&target;
@@ -528,7 +532,7 @@ namespace NineWeave {
             if(resumeGuard&&guardHeld&&heldSince>=0&&!guardDown&&h.cState.onGround&&
                !h.cState.swimming&&!h.cState.attacking&&!h.cState.dashing&&r.Skill(12)&&
                !r.ChargingGuard&&now>=r.GuardUntil&&now>=r.NextGuard&&
-               now-heldSince>=Rules.PrepareAt&&now-heldSince<Rules.CancelAt&&!Keys.Down(KeyConfig.Attack.Value)){
+               now-heldSince>=Rules.PrepareAt&&now-heldSince<Rules.PrepareLimit&&!Keys.Down(KeyConfig.Attack.Value)){
                 resumeGuard=false;
                 actions.InterruptBlade();actions.StopCharge();buffered=0;r.Holding=false;
                 r.ResumeGuard(now);
@@ -595,7 +599,7 @@ namespace NineWeave {
                 int cost=adjust?1:r.Cost(flow);
                 if(cost==0 || r.Qi<cost)return "气力不足";
                 DashStartX=h.GetComponent<Rigidbody2D>().position.x;
-                r.PayCast(1);
+                r.ReserveCast(1);castingRules=r;
                 windup=0; // Shared ground/air startup. Skip the air-only anticipation in the visual track.
                 Suspend(h);
                 variable=adjust;castStart=now+windup;

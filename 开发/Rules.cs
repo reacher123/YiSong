@@ -56,6 +56,13 @@ namespace NineWeave {
         }
         public void FormExit(long now){if(ComboEnd!=0)ComboEnd=now+300;}
         public bool Defending(long t){return Counter&&GuardUntil!=0&&t<GuardStart+667;}
+        public void EndCounterRecovery(long now){
+            // Counter is a phase, not a latch. A short tap during recovery must not
+            // leave the next physical attack or dash classified as a counter.
+            if(!Counter||now<GuardStart+667)return;
+            Counter=GuardHint=false;
+            GuardUntil=PerfectUntil=0;
+        }
         public bool CanBranchCounter(long t,bool held){return ChargingGuard&&held&&t-GuardStart>=ReadyAt&&t-GuardStart<CancelAt;}
         public void CancelCounter(){
             StopPreparing(false);Counter=GuardHint=false;
@@ -87,8 +94,26 @@ namespace NineWeave {
             do{Style=(Style+1)%3;}while(!Available(Style));
             CommitSupplies();
         }
+        // The seal owns its Qi until strike, automatic attachment, miss or interruption.
+        // Reserve it immediately so it cannot be spent twice, but publish the whole cost
+        // to the HUD and medicine meter in one step at the end of the action.
+        int reservedQi;
+        public int DisplayQi {get{return Math.Min(MaxQi,Qi+reservedQi);}}
+        internal void ReserveCast(int amount){
+            Spend(amount);
+            reservedQi+=amount;
+        }
+        internal void SettleCast(){
+            int amount=reservedQi;
+            if(amount==0)return;
+            reservedQi=0;
+            CreditMedicine(amount);
+        }
         public void PayCast(int amount){
             Spend(amount);
+            CreditMedicine(amount);
+        }
+        void CreditMedicine(int amount){
             MedicineProgress+=amount;
             while(MedicineProgress>=4&&Bottles<BottleLimit){
                 MedicineProgress-=4;Bottles++;
@@ -126,7 +151,7 @@ namespace NineWeave {
         }
         public int VariableCost(long held,int prepaid=0){return held<250?0:Math.Min(Math.Min(Qi+prepaid,Skill(33)?5:4),1+(int)Math.Min(4,(held-250)/200));}
         // Player.ParryCounterCheck then ParryCounterPrepare event 2 at frame 10.
-        public const int PrepareAt=333,EnterBufferAt=417,ReadyAt=500,PostLockAt=1667,CancelAt=1833,BaseDefenseMs=333;
+        public const int PrepareAt=333,PrepareLimit=1400,EnterBufferAt=417,ReadyAt=500,PostLockAt=1667,CancelAt=1833,BaseDefenseMs=333;
         public static int ExtraGuardMs;
         public static int DefenseMs {get{return BaseDefenseMs+ExtraGuardMs;}}
         public void StopPreparing(bool forTalisman){
@@ -215,6 +240,7 @@ namespace NineWeave {
             return (price>0?"习得":Has(i)?"装上":"卸下")+" · "+Table.All[i].Name;
         }
         public void Reset(bool clearQi) {
+            SettleCast();
             Holding=false; Instant=false; GuardUntil=NextGuard=NextHit=ComboEnd=0;
             StopPreparing(false);Counter=GuardHint=false;ChainUntil=0;
             GuardStart=PerfectUntil=pressureUntil=0;pressure=0;borrowTried=false;LastGuard=GuardResult.Miss;

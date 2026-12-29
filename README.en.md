@@ -10,14 +10,14 @@
 
 Play as Yi from *Nine Sols* in *Hollow Knight: Silksong*. Face an incoming strike, parry for Qi, then detonate a talisman to cash in internal damage. Use Tai-Chi Kick to bounce between bells, buds and saws.
 
-**0.1.9.1 revision** · Windows x64 · Steam single player · Both games must be installed locally
+**0.1.9.1 · Combat input fix** · Windows x64 · Steam single player · Both games must be installed locally
 
 ## Download and install
 
 | Download | Choose this for | Next step |
 | --- | --- | --- |
-| **[English installer ↓](https://github.com/reacher123/YiSong/releases/download/v0.1.9.1/YiSong-0.1.9.1-en.zip)** | First install or an update | Extract everything and run `YiSong-Setup.exe` |
-| [中文安装包 ↓](https://github.com/reacher123/YiSong/releases/download/v0.1.9.1/YiSong-0.1.9.1-zh.zip) | 中文界面与说明 | 完整解压，打开 `空洞骑士羿之歌-模组管理.exe` |
+| **[English installer ↓](https://github.com/reacher123/YiSong/releases/latest/download/YiSong-0.1.9.1-en.zip)** | First install or an update | Extract everything and run `YiSong-Setup.exe` |
+| [中文安装包 ↓](https://github.com/reacher123/YiSong/releases/latest/download/YiSong-0.1.9.1-zh.zip) | 中文界面与说明 | 完整解压，打开 `空洞骑士羿之歌-模组管理.exe` |
 | [Nexus Mods plugin](https://www.nexusmods.com/hollowknightsilksong/mods/1658?tab=files) | Manual setup in an existing mod environment | Follow the [dependency and preparation guide](docs/nexus.en.md) |
 
 1. Close both games and back up your Silksong saves. YiSong shares your normal saves. A free slot is a good place to start.
@@ -58,9 +58,11 @@ Optional Nine Sols movement and sword rules can be enabled independently. Adjust
 | How does damage change with Qi, upgrades and backstabs? | [Damage tables](BALANCE.md) · [All combinations, CSV](设计/羿之歌伤害表.csv) |
 | Missing UI, jade rewards or key conflicts? | [Troubleshooting and reports](docs/help.en.md) |
 
-### What's in the 0.1.9.1 revision?
+### 0.1.9.1 · Combat input fix
 
-Chain kicks between bells, push crates, play one note per hit and cut hanging lures. Homing arrows can reacquire targets after grazing the floor. Stasis recovery and Trobbio's whirlwind counter have also changed. [Full changelog](CHANGELOG.md)
+Qi stays visible through the talisman dash and charge. The meter updates once when the move ends. A miss or early cancel still costs one Qi. Hold Parry while healing or recovering from Unbounded Counter to start the next charge as soon as Yi is ready. Release at full charge. A quick tap during recovery will not trigger another counter.
+
+Use **Update** in the newly downloaded installer, even if your installed version also reads 0.1.9.1. On Nexus, choose **Silk YiSong 0.1.9.1 - Input Fix**. [Full changelog](CHANGELOG.md)
 
 ---
 

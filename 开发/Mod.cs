@@ -1417,7 +1417,10 @@ namespace NineWeave {
                     r.ChainUntil=0;
                     return;
                 }
-                TickSolMoves(h,now);fight.TrackGuard(h,now);
+                r.EndCounterRecovery(now);
+                TickSolMoves(h,now);
+                bool counterLocked=(now<guardStop&&r.LastGuard==GuardResult.Counter)||r.Defending(now);
+                fight.TrackGuard(h,now,counterLocked||drinking||bow.Aiming||fight.actions.ParryLocked(now));
                 var sprint=Running(h);
                 if(sprint&&!atBench){
                     fight.Sprinting(now,h.VelocityCurrent.x);
@@ -1459,7 +1462,7 @@ namespace NineWeave {
 #endif
                     return;
                 }
-                if((now<guardStop&&r.LastGuard==GuardResult.Counter)||r.Defending(now))return;
+                if(counterLocked)return;
                 if(bow.Aiming){TryBow(h,now);return;}
                 if(!fight.actions.FormLocked(now)&&!r.ChargingGuard&&Drink(h,now))return;
                 if(!fight.actions.FormLocked(now)&&!r.ChargingGuard&&TryBow(h,now))return;

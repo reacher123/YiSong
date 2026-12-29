@@ -1,5 +1,21 @@
 # 0.1.9.1
 
+## 贴符与无量修复 / Combat input fix
+
+贴符起手时保留原来的气力显示，等动作结束再一次扣除。贴空或提前取消仍耗一气。喝药或无量反击收招时，可以提前按住格挡。等羿站稳、蓄满，再松开反击。短按后松手不会自动反击。
+
+- 一气贯通、行云流水和收放自如共用结算时机。行云流水在贴符收势时结算，无需等延迟爆炸。费用、伤害和每四气补药的规则不变。
+- 长按期间保留预输入，仍须在地面蓄力。修正无量落空后残留的反击状态。神手玉的 200 至 520 毫秒接续窗口不变。
+- N 网手动安装时，Prepare.py 会依次打开五个文件窗口，每次标明顺序和要选的文件。已完成资源准备的玩家可沿用缓存。
+- 版本号仍为 0.1.9.1。下载新安装器后选择更新，或只替换 N 网轻量版的 plugins/YiSong 目录。请保留原配置和存档。
+
+Qi stays visible through the talisman dash and charge. The meter updates once when the move ends. A miss or early cancel still costs one Qi. Hold Parry while healing or recovering from Unbounded Counter to start the next charge as soon as Yi is ready. Release at full charge. A quick tap during recovery will not trigger another counter.
+
+- All three styles keep their damage, Qi costs and medicine conversion. Water Flow settles on attachment, before its delayed explosion.
+- Holding Parry still requires ground contact to charge. An expired counter no longer leaves a stale counter state. The Divine Hand window remains 200–520 ms.
+- The Nexus preparation tool identifies each of the five file dialogs by number and filename. Existing prepared profiles can be reused.
+- Version 0.1.9.1 is unchanged. Use Update in the new installer or replace the Nexus plugins/YiSong folder. Keep your saves and configuration.
+
 ## 机关与战斗修订版 / Interaction and combat revision
 
 版本号沿用 **0.1.9.1**。关闭游戏后运行对应语言的管理程序，选择更新。首版和补充版均可直接更新。本次无需新建存档。
