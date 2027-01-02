@@ -100,16 +100,21 @@ namespace NineWeave {
                     int hit=1;
                     if(!Deflect(h,obj,ref hit,HazardType.ENEMY,DamagePropertyFlags.None))return true;
                 }
-                if(!p.r.Counter&&now<p.physicalGraceUntil)return true;
+                if(!p.r.Counter&&p.physicalCover.Covers(obj))return true;
             }
             // A body or another projectile can win the same physics step.
             // Recycle subsequent shells without paying a second counter reward.
-            if(now<p.counterGraceUntil){
+            bool covered=p.counterCover.Covers(obj);
+            if(covered){
                 if(multi&&now>=p.r.GuardUntil){
                     var extraShell=obj.GetComponentInParent<ConchProjectileCollision>();
                     if(extraShell){BreakConch(extraShell);return true;}
                 }
                 if(!p.r.Counter||!h.cState.onGround)return true;
+                // Only an overlapping body catch can still claim a throw
+                // stagger here. Other contacts cannot cancel a successful
+                // counter, even when the old source has already despawned.
+                if(now>=p.r.GuardUntil&&(boss==null||now>=p.overlapUntil))return true;
             }
             if(!p.r.Skill(12)||!h.cState.onGround)return false;
             if(!p.r.Counter&&!p.r.ChargingGuard&&now>=p.catchEnd&&now>=p.overlapUntil)return false;
@@ -145,11 +150,12 @@ namespace NineWeave {
             }
             p.ReleaseBeforeImpact(h,now);
             if(!p.r.Counter||now<p.r.GuardStart||now>=p.r.GuardUntil)
-                return now<p.counterGraceUntil;
+                return covered;
             if(!h.CanTakeDamage())return false;
             double debt=p.r.Transfer;if(!p.r.Block(now,true,1))return false;
-            p.BeginGuardRecoil(h,obj);p.guardStop=now+Rules.CounterStopMs;p.counterGraceUntil=p.contactGraceUntil=now+KeyConfig.CounterProtectionMs;
-            p.fight.actions.Pose(h,"蓄力反击",now,520);
+            p.counterCover.Begin(obj,KeyConfig.CounterProtectionMs,CounterRepriseMs);
+            p.BeginGuardRecoil(h,obj);p.guardStop=now+Rules.CounterStopMs;
+            p.fight.actions.Pose(h,"蓄力反击",now,CounterRepriseMs);
             if(p.fight.actions.Sound!=null)p.fight.actions.Sound("无量成功",h);
             p.lastCatch=target;p.lastCatcher=obj;p.catchEnd=now+Rules.CounterStopMs;
 #if !GAMEPLAY_ONLY
@@ -252,10 +258,111 @@ namespace NineWeave {
                !BreakState(__instance.State))return true;
             __instance.Fsm.Event("CANCEL");__instance.Finish();return false;
         }
+        // Water Stun restarts the captain's stun meter immediately. A second
+        // stagger can bypass Water Exit Leap, the state that normally releases
+        // the position writer. Do this before the new vertical impulse, not
+        // after a timeout: the next surface contact must be a fresh entry.
+        HutongGames.PlayMaker.Fsm captainLeavingWater;
+        HealthManager pendingCaptainFinish;
+        static void CaptainPhase(HutongGames.PlayMaker.FsmState entry){
+            var fsm=entry.Fsm;
+            if(!live||!live.enabledMode||live.probe||fsm==null)return;
+            var captain=fsm.GameObject;
+            if(!captain||captain.name!="Bay Pirate Boss")return;
+            if(entry.Name=="Stay Alive"&&fsm.Name=="Death Check"&&captain.scene.name=="Bay_Treasure_Island"){
+                var hp=captain.GetComponent<HealthManager>();
+                if(hp&&hp.hasSpecialDeath&&live.pendingCaptainFinish!=hp){
+                    live.pendingCaptainFinish=hp;
+                    live.StartCoroutine(live.RetryCaptainFinish(hp,fsm));
+                }
+                return;
+            }
+            if(fsm.Name!="Control")return;
+            if(entry.Name=="Death Type")live.pendingCaptainFinish=null;
+            if(entry.Name=="Water Exit Leap"){
+                live.captainLeavingWater=fsm;
+                return;
+            }
+            live.captainLeavingWater=null;
+            var follow=FSMUtility.LocateFSM(captain,"Follow Surface");
+            if(!follow||!follow.isActiveAndEnabled||follow.Fsm.ActiveState==null)return;
+            if(follow.ActiveStateName=="Follow Surface"||follow.ActiveStateName=="Rise To Surface")
+                follow.SendEvent("EXIT WATER");
+        }
+        // Death Check refuses a finish beyond the deck edges. Stay Alive adds
+        // five HP, which may still leave a large seal hit below zero. Honor any
+        // positive recovery. Only re-submit a rejected finish on solid ground
+        // inside the host's actual limits. Never set HP or force a quest flag.
+        System.Collections.IEnumerator RetryCaptainFinish(HealthManager hp,HutongGames.PlayMaker.Fsm check){
+            yield return null;
+            var state=check.GetState("In Bounds Check");
+            HutongGames.PlayMaker.Actions.FloatInRange limits=null;
+            if(state!=null)foreach(var action in state.Actions){
+                limits=action as HutongGames.PlayMaker.Actions.FloatInRange;
+                if(limits!=null)break;
+            }
+            var box=hp?hp.GetComponent<Collider2D>():null;
+            while(hp&&hp==pendingCaptainFinish&&!hp.isDead&&hp.hp<=0&&hp.isActiveAndEnabled&&
+                  enabledMode&&box&&limits!=null){
+                var pos=hp.transform.position;
+                if(box.enabled&&check.ActiveStateName=="Idle"&&pos.x>limits.lowerValue.Value&&pos.x<limits.upperValue.Value){
+                    var foot=new Vector2(pos.x,box.bounds.min.y+.18f);
+                    if(Physics2D.Raycast(foot,Vector2.down,.45f,1<<(int)PhysLayers.TERRAIN)){
+                        pendingCaptainFinish=null;
+                        check.Event("ZERO HP");
+                        yield break;
+                    }
+                }
+                yield return null;
+            }
+            if(pendingCaptainFinish==hp)pendingCaptainFinish=null;
+        }
+        // In the island fight the sea rises during combat. A very early
+        // stagger can put the take-off point more than one jump below the
+        // deck. Use the live terrain and the native leap velocity, leaving
+        // ordinary jumps, hits, damage and both ending sequences to Control.
+        static void ReturnToDeck(HutongGames.PlayMaker.Fsm fsm){
+            var captain=fsm.GameObject;
+            if(!captain||captain.scene.name!="Bay_Treasure_Island")return;
+            var control=FSMUtility.LocateFSM(captain,"Control");
+            if(!control||control.Fsm!=fsm)return;
+            var vars=control.FsmVariables;
+            var lo=vars.FindFsmFloat("Arena Min X");var hi=vars.FindFsmFloat("Arena Max X");
+            var vx=vars.FindFsmFloat("Velocity X");
+            var body=captain.GetComponent<Rigidbody2D>();
+            if(!body||lo==null||hi==null||vx==null||hi.Value-lo.Value<10)return;
+            var from=body.position;var velocity=body.linearVelocity;
+            float gravity=-Physics2D.gravity.y*body.gravityScale;
+            if(gravity<=0||velocity.y<=0)return;
+            // The two arena bounds are also the edges of the solid deck.
+            float middle=(lo.Value+hi.Value)*.5f;
+            var deck=Physics2D.Raycast(new Vector2(middle,from.y+38),Vector2.down,38,1<<(int)PhysLayers.TERRAIN);
+            if(!deck.collider)return;
+            var box=captain.GetComponent<Collider2D>();
+            float feet=box&&box.enabled?Mathf.Clamp(from.y-box.bounds.min.y,0,4):3;
+            float rise=deck.point.y+feet-from.y;
+            float peak=velocity.y*velocity.y/(2*gravity);
+            if(rise+1<peak)return;
+            // Aim a few units inside the nearer edge so the return can land
+            // without intersecting the side of the platform on the way up.
+            float high=rise+6;
+            velocity.y=Mathf.Sqrt(2*gravity*high)+gravity*Time.fixedDeltaTime*.5f;
+            float seconds=(velocity.y+Mathf.Sqrt(2*gravity*(high-rise)))/gravity;
+            float target=Mathf.Clamp(from.x,lo.Value+5,hi.Value-5);
+            velocity.x=(target-from.x)/seconds;
+            vx.Value=velocity.x*(captain.transform.localScale.x>0?1:-1);
+            body.linearVelocity=velocity;
+        }
         // Multi-wounders call the hero before their later damage check.
         static bool BeforeMultiHit(HutongGames.PlayMaker.FsmState __instance){
             var entry=__instance;
             if(entry!=null&&!ReferenceEquals(live,null)&&live.fight.Binding)live.fight.BeforePhase(entry.Fsm);
+            if(entry!=null&&(entry.Name=="Stun Start"||entry.Name=="Stun Off Edge"||entry.Name=="Death Type"||entry.Name=="Stay Alive"||entry.Name=="Water Exit Leap"))
+                CaptainPhase(entry);
+            if(entry!=null&&!ReferenceEquals(live,null)&&live.captainLeavingWater!=null&&live.captainLeavingWater==entry.Fsm&&entry.Name!="Water Exit Leap"){
+                live.captainLeavingWater=null;
+                if(entry.Name=="In Air"&&live.enabledMode&&!live.probe)ReturnToDeck(entry.Fsm);
+            }
             if(entry==null||entry.Name!="Hit"||!Array.Exists(entry.Transitions,t=>t.EventName=="PARRIED")||
                !Array.Exists(entry.Transitions,t=>t.EventName=="CANCEL")||!BreakState(entry))return true;
             __instance.Fsm.Event("CANCEL");return false;
@@ -300,14 +407,80 @@ namespace NineWeave {
 #if !GAMEPLAY_ONLY
         static void HeroClip(AudioSource output,AudioClip clip,float volume){
             var p=live;
-            if(p&&p.enabledMode&&!p.probe&&(p.media.Replaced(clip)||ActorAudio.Weak(clip))){SkippedHeroClips++;return;}
+            if(p&&p.enabledMode&&!p.probe&&p.media!=null){
+                var selected=p.media.VoiceClip(clip);
+                if(selected!=clip){output.PlayOneShot(selected,volume);return;}
+                if(p.media.Replaced(clip)||ActorAudio.Weak(clip)){SkippedHeroClips++;return;}
+            }
             output.PlayOneShot(clip,volume*WorldGain());
+        }
+        // Substitute just the sample. Leave FSM events, mix group, pitch,
+        // delays, source lifetime and the probability of playing untouched.
+        static void SceneClip(AudioSource output,AudioClip clip,float volume){
+            var p=live;
+            if(p&&p.enabledMode&&!p.probe&&p.media!=null)clip=p.media.VoiceClip(clip);
+            output.PlayOneShot(clip,volume);
+        }
+        static void SceneClipDefault(AudioSource output,AudioClip clip){SceneClip(output,clip,1);}
+        static void ScenePoint(AudioClip clip,Vector3 position,float gain){
+            var p=live;
+            if(p&&p.enabledMode&&!p.probe&&p.media!=null)clip=p.media.VoiceClip(clip);
+            AudioSource.PlayClipAtPoint(clip,position,gain);
+        }
+        static void ScenePointDefault(AudioClip clip,Vector3 position){ScenePoint(clip,position,1);}
+        static void SetSceneClip(AudioSource output,AudioClip clip){
+            var p=live;
+            if(p&&p.enabledMode&&!p.probe&&p.media!=null&&p.media.SceneCast.SwapClip(output,clip))return;
+            output.clip=clip;
+        }
+        // This one table is shared with a named Lace asset. Never substitute
+        // the boss's use of the same recording.
+        readonly Dictionary<RandomAudioClipTable,bool> retortSources=new Dictionary<RandomAudioClipTable,bool>();
+        static void RetortVoice(RandomAudioClipTable __instance,ref AudioClip __result){
+            var p=live;
+            if(!p||!p.enabledMode||p.probe||p.media==null||!__result||!__instance)return;
+            bool response;
+            if(!p.retortSources.TryGetValue(__instance,out response)){
+                if(p.retortSources.Count>=768)p.retortSources.Clear();
+                response=__instance.name=="Retort Hornet Voice";
+                p.retortSources[__instance]=response;
+            }
+            if(response)__result=p.media.VoiceClip(__result,true);
+        }
+        void PatchSceneSound(){
+            var asm=typeof(HeroController).Assembly;
+            var bind=new HarmonyMethod(typeof(Mod),"HeroClipCalls");
+            foreach(string name in new[]{
+                "RandomAudioClipTable","RandomAudioClipTableExtensions","NPCSpeakingAudio","AudioEventAnimationEvents",
+                "PlayRandomAudioClip","PlayRandomAudioEvent","Actions.AudioPlayerOneShot","Actions.AudioPlayerOneShotSingle",
+                "Actions.AudioPlayerOneShotSingleV2","Actions.AudioPlayRandom","Actions.AudioPlayRandomSingle",
+                "Actions.AudioPlayRandomVoice","Actions.AudioPlay","Actions.AudioPlayV2","Actions.AudioPlaySimple",
+                "Actions.AudioPlaySimpleBool","Actions.AudioPlaySimpleV2","Actions.AudioPlayDelay",
+                "Actions.PlayOneShotOnAudioSource","Actions.LoopAudioClipInState","Actions.SetAudioClip",
+                "Actions.SetRandomAudioClipFromTable","Actions.AudioSyncAction","Actions.PlaySound","Actions.PlayRandomSound"}){
+                var type=asm.GetType(name.StartsWith("Actions.",StringComparison.Ordinal)?"HutongGames.PlayMaker."+name:name);
+                if(type==null)continue;
+                foreach(var method in AccessTools.GetDeclaredMethods(type)){
+                    if(method.GetMethodBody()==null)continue;
+                    switch(method.Name){
+                        case "PlayOneShotUnsafe":case "SpawnAndPlayOneShot":case "PlayVoice":case "PlayAudioEvent":
+                        case "Play":case "DoPlayRandomClip":case "OnEnter":case "DoPlay":case "DoSet":case "DoPlaySound":
+                            patch.Patch(method,transpiler:bind);break;
+                        case "SelectClip":
+                            if(type==typeof(RandomAudioClipTable))patch.Patch(method,postfix:new HarmonyMethod(typeof(Mod),"RetortVoice"));
+                            break;
+                    }
+                }
+            }
         }
         static void HeroClipDefault(AudioSource output,AudioClip clip){HeroClip(output,clip,1);}
         static bool HeroSpeech(RandomAudioClipTable __0){
             var p=live;
             if(!p||!p.enabledMode||p.probe||p.media==null||!__0)return true;
+            // Known dialogue goes through the host voice mixer and its own
+            // scheduling. Only third-party hero tables need a fallback.
             string n=__0.name.ToLowerInvariant();
+            if(n.StartsWith("talk hornet voice",StringComparison.Ordinal)||n=="hornet_talk_memory")return true;
             string cue=n.Contains("hurt")||n.Contains("weak")?"虚弱语音":
                 n.Contains("sigh")?"叹息":n.Contains("question")?"疑问":n.Contains("think")?"思索":"应答";
             return !p.media.Speak(cue);
@@ -320,44 +493,37 @@ namespace NineWeave {
         }
         static GameObject HazardVisual(GameObject template){
             var obj=ObjectPoolExtensions.Spawn(template);
-            if(obj&&live&&live.enabledMode&&!live.probe)live.StartCoroutine(live.ConcealHazard(obj));
+            // DieFromHazard disables the hero and spawns an animated body.
+            // Leave the child splash, piercing, lightning and steam intact.
+            if(obj&&live&&!live.probe&&live.media!=null)live.media.SceneCast.RegisterHazard(obj);
             return obj;
-        }
-        System.Collections.IEnumerator ConcealHazard(GameObject obj){
-            var parts=new Dictionary<Renderer,bool>();
-            foreach(var renderer in obj.GetComponentsInChildren<Renderer>(true))
-                if(renderer is MeshRenderer||renderer is SpriteRenderer)parts[renderer]=renderer.forceRenderingOff;
-            try{
-                while(obj&&obj.activeInHierarchy&&enabledMode){
-                    foreach(var r in parts.Keys)if(r)r.forceRenderingOff=true;
-                    yield return null;
-                }
-            }finally{foreach(var pair in parts)if(pair.Key)pair.Key.forceRenderingOff=pair.Value;}
         }
         static IEnumerable<CodeInstruction> HeroClipCalls(IEnumerable<CodeInstruction> instructions,System.Reflection.MethodBase __originalMethod){
             var hazard=__originalMethod.DeclaringType.Name.StartsWith("<DieFromHazard>");
+            var type=__originalMethod.DeclaringType;
+            bool core=hazard||type==typeof(HeroController)||type==typeof(AudioEvent)||type==typeof(AudioEventRandom);
+            var set=AccessTools.PropertySetter(typeof(AudioSource),"clip");
             var jumpSpawn=__originalMethod.Name=="DoDoubleJump"?AccessTools.Method(typeof(ObjectPoolExtensions),"Spawn",new[]{typeof(GameObject),typeof(Transform),typeof(Vector3)}):null;
             var single=AccessTools.Method(typeof(AudioSource),"PlayOneShot",new[]{typeof(AudioClip)});
             var one=AccessTools.Method(typeof(AudioSource),"PlayOneShot",new[]{typeof(AudioClip),typeof(float)});
+            var point=AccessTools.Method(typeof(AudioSource),"PlayClipAtPoint",new[]{typeof(AudioClip),typeof(Vector3),typeof(float)});
+            var pointDefault=AccessTools.Method(typeof(AudioSource),"PlayClipAtPoint",new[]{typeof(AudioClip),typeof(Vector3)});
             foreach(var ins in instructions){
                 var call=ins.operand as System.Reflection.MethodInfo;
                 if(hazard&&call!=null&&call.DeclaringType==typeof(ObjectPoolExtensions)&&call.Name=="Spawn"&&call.ReturnType==typeof(GameObject)&&call.GetParameters().Length==1&&call.GetParameters()[0].ParameterType==typeof(GameObject)){
                     ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"HazardVisual");
                 }
                 else if(jumpSpawn!=null&&ins.Calls(jumpSpawn)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"JumpVisual");}
-                else if(ins.Calls(single)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"HeroClipDefault");}
-                else if(ins.Calls(one)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"HeroClip");}
+                else if(ins.Calls(set)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"SetSceneClip");}
+                else if(ins.Calls(point)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"ScenePoint");}
+                else if(ins.Calls(pointDefault)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),"ScenePointDefault");}
+                else if(ins.Calls(single)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),core?"HeroClipDefault":"SceneClipDefault");}
+                else if(ins.Calls(one)){ins.opcode=OpCodes.Call;ins.operand=AccessTools.Method(typeof(Mod),core?"HeroClip":"SceneClip");}
                 yield return ins;
             }
         }
         static bool BindSound(HutongGames.PlayMaker.FsmStateAction __instance){
             var fsm=__instance.Fsm;
-            if(fsm!=null&&fsm.GameObject&&fsm.GameObject.name=="Weakness Scene"&&live&&live.enabledMode&&!live.probe){
-                string kind=__instance.GetType().Name;
-                if(kind=="PlayRandomAudioClipTable"||kind=="PlayAudioEventRandom"){
-                    live.media.Speak("虚弱语音");__instance.Finish();return false;
-                }
-            }
             if(fsm==null||fsm.Name!="Bind"||!__instance.Owner)return true;
             var h=HeroController.UnsafeInstance;
             var p=Active(h);
@@ -418,11 +584,38 @@ namespace NineWeave {
             Logger.LogInfo("直接受击声音路由 "+DirectRoutes);
         }
         public static int SkippedProfiles,SkippedSounds,SkippedSlashes;
+        // The ray check knows its result before the throw has started. Only
+        // replace that needle's early slash. Damage and the wall sound still
+        // run on the original clock. The butterfly shows contact on arrival.
+        static bool HookWallImpact(HutongGames.PlayMaker.Actions.SpawnObjectFromGlobalPool __instance){
+            if(__instance.State==null||__instance.State.Name!="Hit Wall"||
+               __instance.gameObject==null||!__instance.gameObject.Value||
+               __instance.gameObject.Value.name!="Nail Terrain Hit Effect")return true;
+            var h=HeroController.UnsafeInstance;
+            var p=Active(h);if(!p||!p.media.IsReplaced||!p.media.SceneCast.HasButterfly)return true;
+            var hook=HookController(h);
+            if(!hook||hook.Fsm!=__instance.Fsm)return true;
+            __instance.Finish();
+            return false;
+        }
+        static bool HookEnemyImpact(GameObject source){
+            if(!source||source.name!="Harpoon Damager")return false;
+            var h=HeroController.UnsafeInstance;
+            var p=Active(h);if(!p||!p.media.IsReplaced||!p.media.SceneCast.HasButterfly)return false;
+            var hook=HookController(h);
+            if(!hook||!hook.isActiveAndEnabled)return false;
+            var damager=hook.FsmVariables.FindFsmGameObject("Harpoon Damager");
+            return damager!=null&&damager.Value==source;
+        }
         static void BeforeImpact(HitInstance __0,ref GameObject ___slashImpactPrefab,out GameObject __state){
             __state=null;
-            if(Fight.ownHits==0||!__0.IsHeroDamage||!___slashImpactPrefab)return;
-            var h=HeroController.UnsafeInstance;var p=Active(h);
-            if(!p||__0.Source!=h.gameObject||!p.media.IsReplaced)return;
+            if(!__0.IsHeroDamage||!___slashImpactPrefab)return;
+            if(Fight.ownHits==0){
+                if(!HookEnemyImpact(__0.Source))return;
+            }else{
+                var h=HeroController.UnsafeInstance;var p=Active(h);
+                if(!p||__0.Source!=h.gameObject||!p.media.IsReplaced)return;
+            }
             __state=___slashImpactPrefab;___slashImpactPrefab=null;SkippedSlashes++;
         }
         static void AfterImpact(ref GameObject ___slashImpactPrefab,GameObject __state){
@@ -453,6 +646,8 @@ namespace NineWeave {
             patch.Patch(AccessTools.DeclaredMethod(typeof(HealthManager),"SpawnCurrency"),
                 prefix:new HarmonyMethod(typeof(Mod),"MoreDrops"));
 #if !GAMEPLAY_ONLY
+            patch.Patch(AccessTools.DeclaredMethod(typeof(HutongGames.PlayMaker.Actions.SpawnObjectFromGlobalPool),"OnEnter"),
+                prefix:new HarmonyMethod(typeof(Mod),"HookWallImpact"));
             patch.Patch(AccessTools.DeclaredMethod(typeof(HealthManager),"TakeDamage",new[]{typeof(HitInstance)}),
                 prefix:new HarmonyMethod(typeof(Mod),"BeforeImpact"),finalizer:new HarmonyMethod(typeof(Mod),"AfterImpact"));
             InstallDirectHitAudio();
@@ -496,7 +691,7 @@ namespace NineWeave {
             if(!p||!__state||!string.IsNullOrEmpty(p.player.HeroCorpseScene)||__instance.cState.dead)return;
             if(p.fight.actions.Sound!=null)p.fight.actions.Sound("收魂",__instance);
             if(p.r.Skill(14))__instance.AddHealth(1);
-            if(p.r.Skill(21)){
+            if(!p.r.Confiscated&&p.r.Skill(21)){
                 p.SyncBow();
                 if(p.bow.Unlocked&&p.bow.GainAmmo(1)>0){
                     p.SaveBow();
@@ -517,11 +712,24 @@ namespace NineWeave {
         }
         static void Bound(HeroController __instance){
             var p=Active(__instance);
+            if(!p||p.r.GearLocked||p.r.Maggoted||__instance.cState.isMaggoted)return;
             if(p&&p.r.Jade(4))p.bonusHeal=p.clock.ElapsedMilliseconds+1600;
             if(p&&p.r.Jade(5))p.r.Soothe(4);
         }
         static bool DashPressed(){
             var keys=SolKeys();return keys!=null&&keys.Dash.WasPressed;
+        }
+        static readonly System.Reflection.FieldInfo recoilTime=AccessTools.Field(typeof(HeroController),"recoilTimer");
+        static void RequestQuickRise(HeroController h){
+            var s=h.cState;
+            // In no_input HeroController.Update checks recoiling BEFORE it restores
+            // the previous or airborne state. Let that branch own the entire exit,
+            // including the revenge window. Never take control from story/grab FSMs.
+            if(h.hero_state!=ActorStates.no_input||h.controlReqlinquished||s.isCaptured||
+               s.dead||s.hazardDeath||s.hazardRespawning||s.isPaused||s.transitioning||
+               s.isInCutsceneMovement||!s.recoiling||s.recoilFrozen)return;
+            if(recoilTime!=null&&recoilTime.FieldType==typeof(float)&&!recoilTime.IsInitOnly)
+                recoilTime.SetValue(h,h.RECOIL_DURATION);
         }
         bool DownDash(HeroController h){
             var s=h.cState;
@@ -545,8 +753,7 @@ namespace NineWeave {
             var s=h.cState;
             if(s.onGround)kicked=false;
             if(bonusHeal!=0&&now>=bonusHeal){bonusHeal=0;if(player.health>0&&r.HealTenths(5,Progress.Limit(player)-Progress.Hp(player))!=0)Progress.Heal(h,1);}
-            if(s.recoiling && !s.recoilFrozen && r.Skill(13) && DashPressed()&&!s.isCaptured&&!h.controlReqlinquished)
-                h.CancelDamageRecoil();
+            if(s.recoiling&&!s.recoilFrozen&&r.Skill(13)&&DashPressed())RequestQuickRise(h);
             if(!Control(h))return;
             if(DownDash(h)){
                 var body=h.GetComponent<Rigidbody2D>();

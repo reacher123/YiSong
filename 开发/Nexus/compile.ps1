@@ -7,5 +7,5 @@ $refs=@('mscorlib','System','System.Core','netstandard','Assembly-CSharp','Unity
 $refs+=@("/r:$b\BepInEx.dll","/r:$b\0Harmony.dll","/r:$b\Mono.Cecil.dll","/r:$m\UnityEngine.JSONSerializeModule.dll","/r:$m\Newtonsoft.Json.dll")
 
 $src=(Get-ChildItem "$work\Zh\*.cs","$work\En\*.cs").FullName
-& $csc /noconfig /nostdlib /nologo /codepage:65001 /target:library /define:INSTALLED @refs "/out:$work\pkg\plugins\YiSong\YiSong.dll" @src "$work\ProfilePlugin.cs" /resource:开发\山海9000.png,NineWeave.Guide.png /resource:开发\向导补字.png,NineWeave.GuideGlyph.png
+& $csc /noconfig /nostdlib /nologo /codepage:65001 /target:library /define:INSTALLED /define:YISONG_PROFILE @refs "/out:$work\pkg\plugins\YiSong\YiSong.dll" @src "$work\ProfilePlugin.cs" /resource:开发\山海9000.png,NineWeave.Guide.png /resource:开发\向导补字.png,NineWeave.GuideGlyph.png
 if($LASTEXITCODE){throw "compile"}

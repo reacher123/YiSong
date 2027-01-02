@@ -40,6 +40,27 @@ namespace NineWeave {
         GameObject canvas;
         Image styleIcon;
         Text styleLabel;
+        Text conditionLabel;
+        bool maggotHint;
+        double maggotHintAt,notifiedDoseUntil;
+        Image bowLock,pipeLock,cureBar,cureBack;
+        readonly Color dimGear=new Color(.40f,.43f,.49f,.65f);
+        Sprite GearMark(){
+            // A self-contained lock, with no dependency on a particular
+            // font having padlock or emoji glyphs.
+            const int n=64;
+            var tex=new Texture2D(n,n,TextureFormat.RGBA32,false);owned.Add(tex);
+            var pixels=new Color32[n*n];var gold=new Color32(250,217,145,255);var dark=new Color32(24,21,22,250);
+            for(int y=0;y<n;y++)for(int x=0;x<n;x++){
+                int a=x-32,b=Math.Max(0,y-43),rr=a*a+b*b;
+                bool ring=y>=34&&rr>=9*9&&rr<=16*16;
+                bool baseBox=Math.Abs(a)<=22&&y>=5&&y<=35;
+                if(ring||baseBox)pixels[y*n+x]=(a*a+(y-23)*(y-23)<25||Math.Abs(a)<3&&y<=22&&y>=12)?dark:gold;
+                else if(y>=33&&rr>=6*6&&rr<=19*19||Math.Abs(a)<=25&&y>=2&&y<=38)pixels[y*n+x]=dark;
+            }
+            tex.SetPixels32(pixels);tex.Apply(false,true);
+            var icon=Sprite.Create(tex,new Rect(0,0,n,n),new Vector2(.5f,.5f),100);owned.Add(icon);return icon;
+        }
         Image arrowFace,arrowHalo;
         readonly Sprite[] arrowArt=new Sprite[9];
         readonly Image[] meter=new Image[4];
@@ -165,6 +186,20 @@ namespace NineWeave {
             styleLabel.rectTransform.anchorMin=styleLabel.rectTransform.anchorMax=Vector2.zero;
             styleLabel.rectTransform.anchoredPosition=new Vector2(291,77);styleLabel.rectTransform.sizeDelta=new Vector2(340,58);
             BuildSupplies();
+            var lockIcon=GearMark();
+            bowLock=Picture("弓锁",lockIcon,Vector2.zero,Vector2.zero,Vector2.one*38,Color.white);
+            pipeLock=Picture("药锁",lockIcon,Vector2.up,new Vector2(269,-100),Vector2.one*32,Color.white);
+            conditionLabel=Object.Instantiate(styleLabel,canvas.transform,false);
+            conditionLabel.name="状态提示";conditionLabel.fontSize=24;
+            var rectStatus=conditionLabel.rectTransform;
+            rectStatus.anchorMin=rectStatus.anchorMax=Vector2.up;rectStatus.pivot=new Vector2(0,.5f);
+            rectStatus.anchoredPosition=new Vector2(282,-250);rectStatus.sizeDelta=new Vector2(730,40);
+            conditionLabel.color=new Color(1,.89f,.66f,.95f);
+            var barSize=new Vector2(171,4);
+            cureBack=Picture("解毒底",null,Vector2.up,new Vector2(368,-274),barSize,new Color(.08f,.11f,.12f,.82f));
+            cureBar=Picture("解毒",null,Vector2.up,new Vector2(368,-274),barSize,new Color(.72f,1,.81f,.95f));
+            cureBar.rectTransform.pivot=new Vector2(0,.5f);
+            cureBar.rectTransform.anchoredPosition=new Vector2(282.5f,-274);
             ready=true;UpdateValues();log("九日原作HUD已接入 "+images.Count+" 个精灵");
         }
         static bool ShowEntry(Entry e){
@@ -442,9 +477,29 @@ namespace NineWeave {
             if(armed&&(lastAmmo!=bow.Ammo||lastMode!=(int)bow.Selected||lastCapacity!=bow.Capacity||lastLevel!=bow.Level(bow.Selected))){
                 lastAmmo=bow.Ammo;lastMode=(int)bow.Selected;lastLevel=bow.Level(bow.Selected);lastCapacity=bow.Capacity;
                 arrowFace.sprite=arrowArt[lastMode*3+lastLevel-1];
-                arrowFace.color=lastAmmo>0?Color.white:new Color(.6f,.65f,.7f,.65f);
             }
+            bool locked=rules.GearLocked;
+            arrowFace.color=locked?dimGear:lastAmmo>0?Color.white:new Color(.6f,.65f,.7f,.65f);
             arrowFace.enabled=armed&&arrowFace.sprite;
+            bowLock.enabled=locked&&arrowFace.enabled;
+            if(bowLock.enabled)bowLock.rectTransform.anchoredPosition=arrowFace.rectTransform.anchoredPosition+new Vector2(26,-23);
+            pipeLock.enabled=locked;
+            double now=Time.timeAsDouble,left=rules.CureTimeLeft(now);
+            // Equipment locks remain visible while cursed. Give instructions
+            // once per infestation and once per effective first dose. Timing
+            // out removes the bar without replaying the original message.
+            bool showHint=rules.Maggoted&&!locked;
+            if(showHint&&(!maggotHint||left>0&&now+left>notifiedDoseUntil+.001)){
+                maggotHintAt=now;
+                notifiedDoseUntil=left>0?now+left:0;
+            }
+            maggotHint=showHint;
+            float hintAlpha=rules.Confiscated?1f:showHint?1f-Mathf.SmoothStep(0f,1f,(float)(now-maggotHintAt-3)):0f;
+            conditionLabel.enabled=hintAlpha>0;
+            conditionLabel.text=hintAlpha<=0?"":rules.Confiscated?"装备已被收走":left>0?"再喝一瓶解除泡蛆":"泡蛆  5 秒内喝两瓶解毒，期间不回血";
+            conditionLabel.color=new Color(1,.89f,.66f,.95f*hintAlpha);
+            cureBar.enabled=cureBack.enabled=!locked&&left>0;
+            if(cureBar.enabled)cureBar.rectTransform.sizeDelta=new Vector2(171f*(float)(left/Rules.CureInterval),4);
             foreach(var slot in arrowSlots)
                 slot.Key.enabled=armed&&slot.Value<bow.Capacity&&(!ammoFills.Contains(slot.Key)||slot.Value<bow.Ammo);
             foreach(var pair in images){
@@ -453,7 +508,7 @@ namespace NineWeave {
                 if(pair.Key.Contains("/Potion/PotionIMG")){
                     int n=Mathf.RoundToInt((pair.Value.rectTransform.anchoredPosition.x+658)/40);
                     pair.Value.enabled=n<rules.BottleLimit&&(!pair.Key.EndsWith("/GameObject",StringComparison.Ordinal)||n<rules.Bottles);
-                    pair.Value.color=Color.white;
+                    pair.Value.color=locked?dimGear:Color.white;
                 }
                 if(pair.Key.Contains("/ParryCharge/ParryBalls/")){
                     int index=qiIndices[pair.Key];

@@ -15,7 +15,13 @@ for x in re.findall(r'(?:开发|临时|\$local|\$native)\\[^"\s\']+\.cs',srcs):
 if len(files)<26:raise ValueError(files)
 d=Path(tempfile.mkdtemp(dir=root/'临时',prefix='Nexus-'))
 c=d/'pkg';dest=c/'plugins/YiSong'
-shutil.copytree(t/'Prepare',dest/'Prepare',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+prepare=dest/'Prepare'
+prepare.mkdir(parents=True)
+for script in sorted((t/'Prepare').glob('*.py')):
+ shutil.copy2(script,prepare)
+shutil.copy2(t/'Prepare'/'Profile.cs',prepare)
+for name in ('OfflineLayout.tsv','PrepareCompleteActor.cs'):
+ shutil.copy2(root/'开发'/'打包'/name,prepare)
 shutil.copy2(t/'icon.png',c/'icon.png')
 (c/'README.md').write_text((t/'README.md').read_text('utf8').replace('@VERSION@',v),'utf8')
 ch=Path('发布')/v/'GitHub/CHANGELOG.md'
@@ -43,7 +49,7 @@ with zipfile.ZipFile(d/'new.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
  for f in sorted(c.rglob('*')):
   if not f.is_file():continue
   path=f.relative_to(c).as_posix()
-  if path not in ['plugins/YiSong/YiSong.dll','README.md','icon.png','CHANGELOG.md'] and not (path.startswith('plugins/YiSong/Prepare/') and f.suffix in ['.cs','.py']):raise ValueError(path)
+  if path not in ['plugins/YiSong/YiSong.dll','README.md','icon.png','CHANGELOG.md','plugins/YiSong/Prepare/OfflineLayout.tsv'] and not (path.startswith('plugins/YiSong/Prepare/') and f.suffix in ['.cs','.py']):raise ValueError(path)
   if f.suffix=='.py':compile(f.read_bytes(),path,'exec')
   z.write(f,path)
 with zipfile.ZipFile(d/'new.zip') as z:

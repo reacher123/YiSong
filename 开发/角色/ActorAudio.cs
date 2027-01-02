@@ -27,6 +27,63 @@ namespace NineWeave {
         sealed class Cue {public readonly List<AudioClip> Sounds=new List<AudioClip>();public float At;public bool HasVariants;}
         readonly System.Random random=new System.Random();
         readonly Dictionary<string,List<Cue>> cues=new Dictionary<string,List<Cue>>(StringComparer.OrdinalIgnoreCase);
+        // Voice tracks are also used by the bench, memory, cage, heart,
+        // race and diving prefabs when HeroController is disabled. Match
+        // clips from the hero banks, not arbitrary sources or object names.
+        static readonly Dictionary<string,string> speech=SpeechNames();
+        static Dictionary<string,string> SpeechNames(){
+            var map=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            Action<string,int,string> series=(stem,count,voice)=>{
+                for(int i=1;i<=count;i++)map[stem+i.ToString(stem.EndsWith("_",StringComparison.Ordinal)?"00":"0",CultureInfo.InvariantCulture)]=voice;
+            };
+            series("a",24,"发力");series("g",30,"用力");
+            series("w",7,"负伤短声");series("d",4,"虚弱语音");
+            // hornet_wound_heavy is in the shared SFX bank, separate from Wound Hornet Voice.
+            series("w_big_",9,"虚弱语音");
+            series("bind",4,"用力");series("sa",2,"发力");series("saa",4,"发力");
+            series("sl",3,"发力");series("st",3,"发力");series("t",4,"挑战");
+            series("talk",14,"应答");map.Remove("talk13");
+            series("Hornet_Talk_Loud",3,"呼唤");map["Hornet_Talk_Stern1"]="挑战";
+            series("Hornet_talk_memory_",3,"思索");series("Hornet_small_wake_",6,"苏醒声");
+            series("Hornet_small_wake_sharp_",6,"惊醒声");
+            series("Hornet_silk_heart_get_yell_",2,"吸收发力");
+            series("Hornet_roar_lock_grunt_",5,"负伤短声");
+            series("weak_hornet_exert_short_",3,"负伤短声");
+            series("weak_hornet_exert_standard_",5,"虚弱语音");
+            map["weak_hornet_loop"]="虚弱喘息循环";
+            series("Hornet_poshanka_",4,"挑战");series("Hornet_race_antic_",3,"蓄势声");
+            series("Hornet_Bell_Beast_Call_long_",2,"呼唤");map["Hornet_Bell_Beast_Call_soft_02"]="轻唤";
+            series("Hornet_doctor_door_call_",2,"呼唤");
+            map["Hornet_Final_Boss_yell_02"]="呼唤";map["Abyss_cocoon_call_option_02"]="轻唤";
+            series("Garama_beast_",5,"挑战");map["Garama_silk_with_backing"]="挑战";
+            map["Garama_weak_02"]="负伤短声";map["Garama_weak_collapse"]="虚弱语音";
+            map["Garama_weak_follow_up"]="坠地喘息";
+            return map;
+        }
+        // AudioEvent is also a hot path for every environmental sound. Cache
+        // negative results without keeping unloaded scene assets alive.
+        readonly Dictionary<AudioClip,string> voiceLookup=new Dictionary<AudioClip,string>();
+        internal int VoiceCount {get;private set;}
+        internal string LastVoice {get;private set;}
+        internal AudioClip VoiceClip(AudioClip clip,bool retort=false){
+            if(!clip||cues.Count==0)return clip;
+            string key;
+            if(retort&&clip.name=="Lace_Battle_Vienta_louder")key="挑战";
+            else if(!voiceLookup.TryGetValue(clip,out key)){
+                speech.TryGetValue(clip.name,out key);
+                if(voiceLookup.Count>=1024)voiceLookup.Clear();
+                voiceLookup[clip]=key;
+            }
+            if(key==null)return clip;
+            List<Cue> options;
+            if(!cues.TryGetValue(key,out options)&&!cues.TryGetValue("虚弱语音",out options)&&!cues.TryGetValue("应答",out options))return clip;
+            if(options.Count==0||options[0].Sounds.Count==0)return clip;
+            var takes=options[0].Sounds;
+            var chosen=takes[random.Next(takes.Count)];
+            if(!chosen)return clip;
+            VoiceCount++;LastVoice=key;
+            return chosen;
+        }
         readonly Dictionary<AudioSource,AudioClip[]> overrides=new Dictionary<AudioSource,AudioClip[]>();
         // Super Jump shares the host's looping nail-art channels. Yi's
         // charge and ready cues already have their own sources.
@@ -142,21 +199,7 @@ namespace NineWeave {
         internal static bool Weak(AudioClip c){
             if(!c)return false;
             string n=c.name;
-            return n.StartsWith("weak_hornet_")||n.StartsWith("hornet_wounded_walk_")||n=="hornet_weakened_effect_loop_2d";
-        }
-        float nextWeak;
-        readonly List<AudioSource> hushed=new List<AudioSource>();
-        void WeakLoops(){
-            for(int i=hushed.Count-1;i>=0;i--){
-                var a=hushed[i];if(a&&a.isPlaying&&Weak(a.clip))continue;
-                if(a)a.mute=false;hushed.RemoveAt(i);
-            }
-            if(Time.unscaledTime<nextWeak)return;
-            nextWeak=Time.unscaledTime+.12f;
-            foreach(var a in UnityEngine.Object.FindObjectsByType<AudioSource>(FindObjectsSortMode.None)){
-                if(!a.isPlaying||a.mute||!Weak(a.clip))continue;
-                a.mute=true;hushed.Add(a);
-            }
+            return n.StartsWith("weak_hornet_",StringComparison.OrdinalIgnoreCase);
         }
         public void Attach(HeroController h,Dictionary<string,AudioClip> sounds){
             if(owner==h)return;if(sounds.Count==0)return;
@@ -195,7 +238,6 @@ namespace NineWeave {
         }
         public void Update(string special,string exact,string category,float phase,bool restart){
             if(!source||!source.isActiveAndEnabled)return;
-            if(hushed.Count>0||category=="虚弱行走"||category=="虚弱待机"||exact.StartsWith("Weak",StringComparison.Ordinal))WeakLoops();
             if(charge){
                 if(special=="剑蓄力"||special=="无量准备"){
                     var selected=special=="无量准备"?counterCharge:swordCharge;
@@ -268,7 +310,7 @@ namespace NineWeave {
         }
         public void Play(AudioClip clip){if(OneShot(clip,1f))Played++;}
         public void Restore(){
-            foreach(var a in hushed)if(a)a.mute=false;hushed.Clear();nextWeak=0;
+            voiceLookup.Clear();
             foreach(var saved in priorGroups)
                 if(saved.Key&&saved.Key.outputAudioMixerGroup==effectsBus)saved.Key.outputAudioMixerGroup=saved.Value;
             priorGroups.Clear();effectsBus=null;

@@ -10,18 +10,20 @@
 
 在《空洞骑士：丝之歌》里扮演《九日》的羿。迎着剑锋格挡，在敌人身上留下内伤，再贴一张符，把伤害一次引爆。遇见熟悉的铃铛、花苞和电锯，试试用太极踢借力。
 
-**0.1.9.1 · 贴符与无量修复**　·　Windows x64　·　Steam 单人游戏　·　须在本机安装《丝之歌》和《九日》
+**0.2.0 · 海湾、特殊状态与战斗恢复**　·　Windows x64　·　Steam 单人游戏　·　需本机安装《丝之歌》和《九日》
 
 ## 下载与安装
 
 | 下载 | 适合谁 | 下一步 |
 | --- | --- | --- |
-| **[中文安装包 ↓](https://github.com/reacher123/YiSong/releases/latest/download/YiSong-0.1.9.1-zh.zip)** | 第一次安装，或从旧版更新 | 完整解压，打开 `空洞骑士羿之歌-模组管理.exe` |
-| **[English installer ↓](https://github.com/reacher123/YiSong/releases/latest/download/YiSong-0.1.9.1-en.zip)** | English UI and guide | Extract the whole ZIP and open `YiSong-Setup.exe` |
+| **[中文安装包 ↓](https://github.com/reacher123/YiSong/releases/download/v0.2.0/YiSong-0.2.0-zh.zip)** | 第一次安装，或从旧版更新 | 完整解压，打开 `空洞骑士羿之歌-模组管理.exe` |
+| **[English installer ↓](https://github.com/reacher123/YiSong/releases/download/v0.2.0/YiSong-0.2.0-en.zip)** | English UI and guide | Extract the whole ZIP and open `YiSong-Setup.exe` |
 | [Nexus Mods 手动版](https://www.nexusmods.com/hollowknightsilksong/mods/1658?tab=files) | 已有模组环境，愿意手动准备资源 | 先看[前置清单与准备命令](docs/nexus.md) |
 
+已测 Steam 版本 **1.1.33339 / 1.1.33404 / 1.1.33502**。Xbox PC 请用[独立测试包](https://github.com/reacher123/YiSong/releases/tag/v0.2.0-xgp.1)，先看[离线自检步骤](docs/xbox.md)。商店版启动和云同步仍待实机验证。
+
 1. 关闭两款游戏，备份《丝之歌》存档。安装器会使用正式档，建议第一次用空槽开局。
-2. 核对两个游戏的路径，点击 **一键安装**。已有管理器版就选 **一键更新**。首次准备会短暂启动隔离的《九日》，请等待完成。
+2. 核对两个游戏路径，点击 **一键安装** 或 **一键更新**。首次离线读取本机资源需要几分钟，期间不会启动《九日》。
 3. 从 Steam 启动《丝之歌》。落地按提示喝药，向左走找山海 9000。默认按 <kbd>F7</kbd> 切换羿和大黄蜂。
 
 > [!IMPORTANT]
@@ -57,12 +59,13 @@
 | 能踢哪些机关？滑箱、双钟、钓索和音乐盒怎么过？ | [机关速查](docs/route.md#机关速查) |
 | 不同气力、强化和背袭各有多少伤害？ | [伤害对照](设计/羿之歌伤害表.md) · [完整组合 CSV](设计/羿之歌伤害表.csv) |
 | 游戏里看不到羿、没有新玉，或者按键冲突？ | [常见问题与反馈](docs/help.md) |
+### 0.2.0 · 这一版改了什么
 
-### 0.1.9.1 · 贴符与无量修复
+行云流水贴中后可以立刻爬墙或冲刺。贴符受击时，瞬起后可以直接跳起接剑。无量反击逼出硬直时，停帧不会耗尽保护。海湾的带刺悬球能借力，蓝血船长在海面受击后也能继续战斗。
 
-贴符起手时保留原来的气力显示，等动作结束再一次扣除。贴空或提前取消仍耗一气。喝药或无量反击收招时，可以提前按住格挡。等羿站稳、蓄满，再松开反击。短按后松手不会自动反击。
+寄生、泡蛆、罪石牢狱各有不同的限制。飞针保留原路线，羿用蝶形钩索牵引。幽影处决、深渊入水和进入战场的下落换用对应动作与语音。预录过场与深渊中段保持原样。
 
-已经装过 0.1.9.1 的玩家，下载新安装包后仍可点**一键更新**。使用 N 网轻量版时，请选 **Silk YiSong 0.1.9.1 - Input Fix**。[完整更新记录](CHANGELOG.md)
+[三种特殊状态与存档](docs/conditions.md)　·　[完整更新记录](CHANGELOG.md)
 
 ---
 

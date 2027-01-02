@@ -514,7 +514,7 @@ namespace NineWeave {
             if(w.Campaign)foreach(int edge in new[]{3014,3138,3171})if(nodes.ContainsKey(edge))nodes[edge].gameObject.SetActive(false);
             Set(3523,w.Credits>0?"免费 "+w.Credits+" 次  ·  甲壳碎片":"甲壳碎片");Set(3524,w.Wallet.ToString());Set(3543,Names[selection]);
             long need=Weave.Parents(selection);bool ready=(need&(w.Roots|w.Learned))==need;
-            Set(3562,w.Campaign&&Weave.Blade(selection)?"强化武器后自动习得":w.Skill(selection)?"已习得":!ready?"前置经络未习得":Weave.Price(selection)>0?(w.Fee(selection)==0?"免费解锁  剩余 "+w.Credits+" 次":"所需甲壳碎片 "+w.Fee(selection)):"探索解锁");
+            Set(3562,w.Skill(selection)?"已习得":w.Campaign&&Weave.Blade(selection)?"强化武器后自动习得":!ready?"前置经络未习得":Weave.Price(selection)>0?(w.Fee(selection)==0?"免费解锁  剩余 "+w.Credits+" 次":"所需甲壳碎片 "+w.Fee(selection)):"探索解锁");
             texts[3554].resizeTextForBestFit=false;texts[4355].resizeTextForBestFit=false;
             texts[3554].lineSpacing=texts[4355].lineSpacing=1.12f;
             Set(3554,Effects[selection]);

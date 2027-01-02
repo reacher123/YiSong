@@ -2,11 +2,15 @@
 
 # Manual setup from Nexus Mods
 
-This guide covers the **Silk YiSong 0.1.9.1 - Input Fix** plugin. The lightweight package needs one local preparation pass, even with a mod manager. For guided setup use the [GitHub installer](install.en.md).
+**[Get Silk YiSong 0.2.0 on Nexus](https://www.nexusmods.com/hollowknightsilksong/mods/1658?tab=files)** · [Commands and three required files](#prepare)
+
+The tested Steam builds are `1.1.33339`, `1.1.33404` and `1.1.33502`.
 
 ## 1　Requirements
 
-Install both Steam games on Windows x64. Close both and back up your Silksong saves. Remove a previous standalone YiSong installation with its own manager. **Only one YiSong plugin should load.**
+Close both games and back up Silksong saves. Remove a standalone installation using its own manager first. Load only one copy of YiSong.
+
+**Xbox PC is experimental.** Browse each game in the Xbox app. Select the executable in its accessible `XboxGames` → `Content` folder. Custom libraries can be selected manually. Silksong must allow a local mod loader. Leave WindowsApps permissions unchanged. Setup reads Nine Sols assets offline without opening its game or saves. The platform handles saves and synchronization during play. Actual Store binaries, licensing and cloud saves are untested. If a conflict appears, quit without overwriting and leave `wgs` intact.
 
 Install the following packages and their dependencies for Silksong. These are the versions used by this build.
 
@@ -17,7 +21,7 @@ Install the following packages and their dependencies for Silksong. These are th
 
 ## 2　Copy the folder
 
-Open [Nexus Files](https://www.nexusmods.com/hollowknightsilksong/mods/1658?tab=files), find **Silk YiSong 0.1.9.1 - Input Fix** and choose **Manual download**. Extract and copy the entire `plugins/YiSong` folder into `BepInEx/plugins`. Keep all the files in Prepare.
+Extract the provided manual package. Copy the entire `plugins/YiSong` folder to `BepInEx/plugins`. Keep all files in Prepare.
 
 ```text
 Hollow Knight Silksong/
@@ -30,9 +34,11 @@ Hollow Knight Silksong/
             └─ …
 ```
 
+<a id="prepare"></a>
+
 ## 3　Prepare local resources
 
-Install [64-bit Python 3.14](https://www.python.org/downloads/windows/) with Tk and the `py` launcher. Get files 4 and 5 below from the authors. Keep them intact, including the vgmstream ZIP. Use a clean Windows x64 BepInEx pack for files 2 and 3.
+Install [Python 3.14 x64](https://www.python.org/downloads/windows/) with Tk and the py launcher. Download items 2 and 3 below. Keep both files intact.
 
 Open PowerShell in `BepInEx/plugins/YiSong/Prepare`. Run these lines in order. Lines 1 and 2 create a local Python environment and install dependencies from PyPI. Run them once per machine. If a manager omits support files, use the complete Prepare directory extracted to a writable location.
 
@@ -42,21 +48,15 @@ py -3.14 -m venv "$env:LOCALAPPDATA\YiSong\venv"
 & "$env:LOCALAPPDATA\YiSong\venv\Scripts\python.exe" -B -X utf8 .\Prepare.py
 ```
 
-**The third command opens five Windows file dialogs, one at a time.** Select one file and click Open in each dialog. The title shows the step number and filename. If a window is behind the terminal, use Alt + Tab.
-
-1. In Steam, right-click Nine Sols and choose Manage → Browse local files. Select NineSols.exe from that directory.
-2. In a clean extracted BepInEx x64 pack, open BepInEx → core and choose BepInEx.dll. Go back up two folders and choose winhttp.dll next to the BepInEx folder.
-3. Select the two downloaded tools in the order below. Keep the ZIP intact. Return to PowerShell and wait for **Ready** before launching Silksong. If you cancelled a dialog, rerun the third command.
+The third command opens three numbered dialogs. Choose one file per dialog and click Open. Use Alt + Tab if needed. Select the intact ZIP last. Wait for **Ready** in PowerShell.
 
 | # | File | Source |
 | --- | --- | --- |
-| 1 | `NineSols.exe` | Steam → Nine Sols |
-| 2 | `BepInEx.dll` | `BepInEx/core` |
-| 3 | `winhttp.dll` | BepInEx x64 ZIP → `winhttp.dll` |
-| 4 | `wwiser.pyz` | [wwiser v20260808](https://github.com/bnnm/wwiser/releases/tag/v20260808) |
-| 5 | `vgmstream-win64.zip` | [vgmstream r2168](https://github.com/vgmstream/vgmstream/releases/tag/r2168) |
+| 1 | `NineSols.exe` | Nine Sols game directory / 九日安装目录 |
+| 2 | `wwiser.pyz` | [wwiser v20260808](https://github.com/bnnm/wwiser/releases/tag/v20260808) |
+| 3 | `vgmstream-win64.zip` | [vgmstream r2168](https://github.com/vgmstream/vgmstream/releases/tag/r2168) |
 
-Preparation checks the two audio tools, builds local helpers, temporarily places Doorstop in the Nine Sols folder, starts an isolated Nine Sols session and removes the temporary loader on exit. An existing Nine Sols loader may block preparation. See [Troubleshooting](help.en.md).
+Install the prerequisites only in Silksong. The new reader no longer asks for BepInEx.dll or winhttp.dll.
 
 ## 4　Language and maintenance
 

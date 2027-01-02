@@ -40,6 +40,46 @@ namespace NineWeave {
   int TravelFrame(string pose,string host,Clip clip,int frame,float phase){
    float time=Time.time-travelAt;
    switch(pose){
+    case "转向远处":case "转回正面":
+     frame=host.EndsWith("Loop")?clip.frames-1:Mathf.RoundToInt(phase*(clip.frames-1));break;
+    case "撑起":frame=Mathf.RoundToInt(phase*(clip.frames-1)*.76f);break;
+    // The grounded, one-knee pause is midway through GetUp. Keep adjacent
+    // start, hold, speech and end tracks on that same cel at their joins.
+    case "单膝":frame=10;break;
+    case "跪下":frame=Mathf.RoundToInt(Mathf.Lerp(clip.frames-1,10,phase));break;
+    case "跪起":frame=Mathf.RoundToInt(Mathf.Lerp(10,clip.frames-1,phase));break;
+    case "俯卧":frame=Mathf.RoundToInt(10*(1-phase));break;
+    case "滑行":frame=Mathf.Min(clip.frames-1,(int)(time*60));break;
+    case "背身跪下":frame=host=="Abyss Kneel Turn Back"?clip.frames-1:Mathf.RoundToInt(phase*(clip.frames-1));break;
+    case "打开地图":case "收起地图":case "回到侧身":case "出门":case "进门":
+    case "掷出":case "迎击突进":case "收势":case "下击起势":case "抬头":
+    case "虚弱起身":case "强撑":case "谈话示意":
+     frame=Mathf.RoundToInt(phase*(clip.frames-1));break;
+    case "查看地图":frame=clip.frames-1;break;
+    case "背身":frame=clip.frames-1;break;
+    case "侧身应答":frame=Mathf.Min(14,(int)(time*55));break;
+    case "对话":
+     // Listening has a quiet pose. Make a single gesture when speaking.
+     frame=host.StartsWith("Talking",StringComparison.Ordinal)?Mathf.Min(clip.frames-1,(int)(time*48)):0;
+     break;
+    case "挑战":frame=Mathf.Min(clip.frames-1,(int)(time*60));break;
+    case "挑战收势":case "收回仰视":case "收回视线":
+     frame=Mathf.RoundToInt((1-phase)*(clip.frames-1));break;
+    case "起手结印":case "蓄力":frame=Mathf.Min(14,Mathf.RoundToInt(phase*(clip.frames-1)));break;
+    case "起立":case "倒下":case "仰起":case "翻跌":case "脱身翻越":
+    case "回首":case "摆弄":case "借力跃起":case "挣脱":case "迎战":
+     frame=Mathf.RoundToInt(phase*(clip.frames-1));break;
+    case "笼中左倾":case "笼中右倾":frame=Mathf.RoundToInt(Mathf.Clamp01(phase)*13);break;
+    case "笼中挣动":case "随笼坠落":case "破笼倒地":case "破笼起身":
+    case "虚弱空翻":case "虚弱翻滚":case "寄生松手":
+     frame=Mathf.RoundToInt(phase*(clip.frames-1));break;
+    case "寄生收身":frame=Mathf.RoundToInt(phase*12);break;
+    case "寄生抱元":frame=clip.frames-1;break;
+    case "泡蛆噬丝":frame=(int)(time*60);break;
+    case "钩索起手":frame=Mathf.Min(10,Mathf.FloorToInt(time*60));break;
+    case "钩索出手":frame=10+Mathf.Min(12,Mathf.FloorToInt(time*80));break;
+    case "钩索接环":case "钩索":frame=Mathf.Min(19,Mathf.FloorToInt(time*104));break;
+    case "钩索收势":frame=Mathf.Min(20,15+Mathf.FloorToInt(time*45));break;
     case "抱元守一":
      // Hold the original closed-eye hand seal. Do not enter the pointing
      // pose at frame 17, or replay the opening at each new statue loop.
@@ -79,6 +119,13 @@ namespace NineWeave {
    bool cape=lift||pose=="展斗篷"||pose=="收斗篷"||pose=="斗篷滑翔";
    if(needleView)needleView.enabled=tune;
    if(capeView)capeView.enabled=cape;
+   if(pose=="单膝"||pose=="跪坐"||pose=="跪下"||pose=="跪起"||pose=="背身跪下"||
+      pose=="查看地图"||pose=="对话"||pose=="背身"||pose=="侧身应答"||pose=="休息"){
+    if(pose!="跪下"&&pose!="跪起"&&pose!="背身跪下")
+     root.transform.localScale+=Vector3.up*(scale*.008f*Mathf.Sin((Time.time-travelAt)*3.6f));
+    if(body.sprite&&h.cState.onGround)root.transform.position+=Vector3.up*(foot.y-body.bounds.min.y);
+    return;
+   }
    if(OnWallClip(key)){
     // Wall clips were authored facing away, with the hand against the
     // contact side. Mirror only their atlas pose. Keep the player's aim.

@@ -139,6 +139,9 @@ namespace NineWeave {
             finisherStart=poseStart;finisherEnd=deadline;
         }
         public bool CounterImpact(long now){return finisher=="蓄力反击"&&now<finisherEnd;}
+        public bool GuardImpact(long now){
+            return CounterImpact(now)||(now<poseEnd&&(pose=="Parry Clash"||pose=="Kick Clash"||pose=="Air Clash"));
+        }
         public void StopFinisher(){if(finisher=="蓄力斩")EndHover();finisher=null;}
         public void FinishMotion(HeroController h,long now,ref string motion,ref float phase){
             if(finisher==null)return;

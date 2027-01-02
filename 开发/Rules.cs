@@ -17,7 +17,44 @@ namespace NineWeave {
             Native=w.Copy();Bits=Native.Legacy;Access=Native.Flags;Qi=Math.Min(Qi,MaxQi);
         }
         public bool Skill(int id){return Native!=null && Native.Skill(id);}
-        public bool Jade(int id){return Native!=null && Native.Jade(id);}
+        public bool Jade(int id){return !Confiscated&&Native!=null&&Native.Jade(id);}
+        // These are live restrictions. They never rewrite the saved loadout,
+        // campaign unlocks, progression bonuses or Hornet's inventory.
+        public bool Parasitized {get;private set;}
+        public bool Maggoted {get;private set;}
+        public bool Confiscated {get;private set;}
+        public bool GearLocked {get{return Parasitized||Confiscated;}}
+        public const float PrisonReach=.60f;
+        public float MeleeReach {get{return Confiscated?PrisonReach:1f;}}
+        public int MeleeDamage(int amount){return Confiscated&&amount>0?(amount+1)/2:amount;}
+        int lockedQi;
+        public bool HalfQi {get;private set;}
+        public const double CureInterval=5.0;
+        double doseUntil=-1;
+        public double CureTimeLeft(double now){return Maggoted?Math.Max(0,doseUntil-now):0;}
+        public bool TakeAntidote(double now){
+            if(!Maggoted||GearLocked)return false;
+            if(doseUntil>=now){
+                doseUntil=-1;
+                return true;
+            }
+            doseUntil=now+CureInterval;
+            return false;
+        }
+        public void Conditions(bool cursed,bool maggot,bool stripped){
+            if(Maggoted!=maggot){
+                Maggoted=maggot;HalfQi=false;doseUntil=-1;
+            }
+            if(Parasitized==cursed&&Confiscated==stripped)return;
+            Parasitized=cursed;Confiscated=stripped;
+            if(stripped)ChainUntil=0;
+            // Only bank real Qi that fell outside the new limit. A temporary
+            // borrowed point may expire, but must not become permanent on exit.
+            int cap=MaxQi;
+            if(Qi>cap&&BorrowedUntil!=0){Qi--;BorrowedUntil=0;}
+            if(Qi>cap){lockedQi+=Qi-cap;Qi=cap;}
+            if(!GearLocked){Qi=Math.Min(cap,Qi+lockedQi);lockedQi=0;}
+        }
         public int Bits {get;private set;}
         public int Access {get;private set;}
         public int Selection, Pending=-1;
@@ -114,6 +151,7 @@ namespace NineWeave {
             CreditMedicine(amount);
         }
         void CreditMedicine(int amount){
+            if(Confiscated)return;
             MedicineProgress+=amount;
             while(MedicineProgress>=4&&Bottles<BottleLimit){
                 MedicineProgress-=4;Bottles++;
@@ -122,14 +160,25 @@ namespace NineWeave {
             CommitSupplies();
         }
         public bool UseBottle(){
-            if(Bottles<=0)return false;
+            if(GearLocked||Bottles<=0)return false;
             if(MedicineProgress==4)MedicineProgress=0;
             else Bottles--;
             CommitSupplies();return true;
         }
         public bool ChargingGuard,Counter,Saved,GuardHint;
         public long GuardStart,ChainUntil,BorrowedUntil;
-        public void AddQi(int count){if(count<0)throw new ArgumentOutOfRangeException();Qi+=Math.Min(MaxQi-Qi,count);}
+        public void AddQi(int count){
+            if(count<0)throw new ArgumentOutOfRangeException();
+            if(count==0||Qi>=MaxQi)return;
+            // Count successful recovery events once, including a counter with
+            // bonus Qi. Full gauges and failed blocks cannot bank half a charge.
+            if(Maggoted){
+                HalfQi=!HalfQi;
+                if(HalfQi)return;
+                count=1;
+            }
+            Qi+=Math.Min(MaxQi-Qi,count);
+        }
         public void Spend(int n){if(n<0||n>Qi)throw new InvalidOperationException("气力不足");Qi-=n;if(n>0)BorrowedUntil=0;}
         public void Hurt(int units,long now){HurtPoints(units*6,now);}
         void HurtPoints(int points,long now){InjuryPoints=Math.Min(Math.Max(0,HealthPoints-1),InjuryPoints+points);// StatData 62235/62236, base HP 120 (62240), five masks × four quarters.
@@ -163,7 +212,7 @@ namespace NineWeave {
             // ParryCounterPrepare events at 5 (buffer), 10 (ready), 80 (lock) and 90 (done).
             if(now-GuardStart>=CancelAt){StopPreparing(false);GuardHint=false;return false;}
             if(now-GuardStart>=charge&&Skill(35)&&!borrowTried){
-                borrowTried=true;if(BorrowedUntil==0&&Qi<MaxQi){AddQi(1);BorrowedUntil=long.MaxValue;}
+                borrowTried=true;if(BorrowedUntil==0&&Qi<MaxQi){Qi++;BorrowedUntil=long.MaxValue;}
             }
             if(held||now-GuardStart>=PostLockAt||
                 (now-GuardStart>=EnterBufferAt&&now-GuardStart<charge))return false;
@@ -197,9 +246,12 @@ namespace NineWeave {
         }
         public const int CounterStopMs=200,CounterChainMs=520;
         public int GuardStopMs {get{return LastGuard==GuardResult.Counter?CounterStopMs:Jade(10)?100:130;}}
-        public int MaxQi {get{return (Native==null?2:1)+(Has(0)?1:0)+(Has(1)?1:0)+(Has(2)?1:0)+(Skill(29)?1:0)+(Jade(24)?1:0);}}
+        public int MaxQi {get{
+            int total=(Native==null?2:1)+(Has(0)?1:0)+(Has(1)?1:0)+(Has(2)?1:0)+(Skill(29)?1:0)+(Jade(24)?1:0);
+            return Parasitized?Math.Min(3,total):total;
+        }}
         public bool Has(int i) {
-            if(i<0||i>=Weave.Old.Length)return false;
+            if(i<0||i>=Weave.Old.Length||Confiscated&&i>=FirstJade)return false;
             if(Native!=null)return i<FirstJade?Skill(Weave.Old[i]):Jade(Weave.Old[i]);
             return (Bits&(1<<i))!=0&&Open(i);
         }
@@ -244,7 +296,7 @@ namespace NineWeave {
             Holding=false; Instant=false; GuardUntil=NextGuard=NextHit=ComboEnd=0;
             StopPreparing(false);Counter=GuardHint=false;ChainUntil=0;
             GuardStart=PerfectUntil=pressureUntil=0;pressure=0;borrowTried=false;LastGuard=GuardResult.Miss;
-            ResetForms();Combo=0;Cancel(); if(clearQi){Qi=Injury=0;HalfMissing=false;BorrowedUntil=0;Saved=false;}
+            ResetForms();Combo=0;Cancel(); if(clearQi){Qi=Injury=lockedQi=0;HalfQi=false;doseUntil=-1;HalfMissing=false;BorrowedUntil=0;Saved=false;}
         }
         public void ResumeGuard(long now){
             GuardStart=now-PrepareAt;GuardUntil=PerfectUntil=0;

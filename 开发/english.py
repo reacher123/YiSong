@@ -110,6 +110,7 @@ def generate(name):
   for ident,val in [('Welcome','Shanhai 9000  Welcome to Silksong! Press Esc and open Mod Settings to adjust controls and damage.'),('NormalGuide','Switch to Hornet whenever you like. Spend shell shards on skills in the inventory.<page>Explore to learn new moves. Some of Hornet’s abilities carry over. Tools grant jades and crests increase your capacity.<page>Remember to parry and use talismans. Have fun!<page>Yi  Really?<page>Shanhai 9000  Yes.<page>Yi  All right?<page>Shanhai 9000  All right.'),('MaxGuide','Yi has every ability. Hornet still starts from scratch.<page>You can also switch to Yi on a completed save. You will need shell shards to unlock skills.<page>Try a boss rematch mod to fight as Yi. Please report any bugs!<page>Yi  Who are you?<page>Shanhai 9000  All right.')]:
    s=re.sub('const string '+ident+'=.*?;', 'const string '+ident+'='+('Welcome+"<page>' if ident!='Welcome' else '"')+val.replace('’',"'")+'";',s)
  if name=='原生/原作HUD':
+  words({'装备已被收走':'Gear confiscated','再喝一瓶解除泡蛆':'Use the pipe again to remove maggots','泡蛆  5 秒内喝两瓶解毒，期间不回血':'Maggots   Use the pipe twice in 5s to cleanse. No healing.'})
   sub('{"一气贯通","行云流水","收放自如"}','{"Qi Blast","Water Flow","Full Control"}')
   sub("HasCharacter('经')","HasCharacter('A')")
  if name=='Mod':

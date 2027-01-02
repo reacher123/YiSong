@@ -1,4 +1,6 @@
-# Playing YiSong 0.1.9.1
+# Playing YiSong 0.2.0
+
+[Status effects and saves](docs/conditions.en.md) · [0.2.0 changes](CHANGELOG.md) · [Xbox PC preview](docs/xbox.md)
 
 ## Interaction tips for the 0.1.9.1 revision
 
@@ -89,7 +91,7 @@ Close both games. Rescan and choose Update in the desired edition. Use Browse to
 - With Nine Sols dodge enabled, reverse direction as a roll ends. Keep holding forward and dash to sprint if the skill is unlocked. Downward dodge requires the jade.
 - Yi uses his own sword charge after gliding. The upward launch keeps the native charge audio.
 
-## Combat and traversal in 0.1.9.1
+## Combat and traversal in 0.2.0
 
 - Tai-Chi Kick now pushes Yi down at 14 units per second after an overhead parry. Hits from below still bounce him up. Both kicks trigger open jaw traps and send a downward nail hit to directional receivers on Library platforms. They also bounce and restore aerial moves when Yi overlaps a red pod or a Shellwood bloom.
 - The HUD stays visible during the downward Needolin performance. The upward launch keeps its throwing pose after the needle leaves Yi's hand.

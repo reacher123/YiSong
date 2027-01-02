@@ -1,6 +1,6 @@
 # Local build / 本机构建
 
-Windows x64, PowerShell 7, Windows PowerShell 5.1, .NET Framework 4.x compiler and Python 3.14 with the py launcher. Build against your local Steam copies of both games and a compatible BepInEx 5 installation. Tested on Silksong 1.1.33502 with support retained for 1.1.33404. Work from the repository root.
+Windows x64, PowerShell 7, Windows PowerShell 5.1, .NET Framework 4.x compiler and Python 3.14 with the py launcher. Build against your local Steam copies of both games and a compatible BepInEx 5 installation. Tested on Steam 1.1.33339, 1.1.33404 and 1.1.33502. Work from the repository root.
 
 1. Provide authorized local images at 开发/山海9000.png and 开发/向导补字.png. The latter is a 128 × 128 SDF atlas with the glyph at (24, 24), size 80 × 80. These files are deliberately absent from the source archive.
 2. Prepare 临时/本机安装依赖 with the BepInEx 5.4.23.4 x64 loader, core and patchers, MonoDetour, SilksongPrepatcher, UnityHelper 1.2.0 and ModMenu 0.8.0 in BepInEx/plugins/ModMenu. The Chinese build also uses ModMenu.ChineseLocalization.dll and modmenu.zhcn.localization.cfg. Use clean dependency folders only. All files in this directory are installer inputs.
@@ -28,3 +28,9 @@ The bilingual plugin uses the same combat sources as the installers. First compi
 ```powershell
 py -3.14 -X utf8 开发/Nexus/package.py $common CHANGELOG.md
 ```
+
+## 0.2.0
+
+OfflineLayout.tsv contains the numeric bindings and menu labels needed by the reader. Leave the supplied table in place. Neither installer needs to start Nine Sols. The separate Xbox PC preview includes Xbox-PC-Test.flag beside the manager to enable offline verification. Each language uses the same matching plugin as the Steam ZIP. An offline pass does not establish Xbox save or launch compatibility.
+
+本版离线读取界面映射，不要再使用旧的注入导出脚本。打包需要把完整第三方许可文件放到临时目录下的 Licenses 文件夹，包含 UnityDoorstop 对应源码。不得提交游戏目录、用户缓存、私有授权材料或存档。

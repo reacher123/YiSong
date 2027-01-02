@@ -92,6 +92,16 @@ def export_layers(env, folder):
                 o.peek_name() in ('YeeAttackHitEnemy','YeeAttackHitEnemy 1','FooAttackHit','JumpKickHit Enemy','AirJumpEffect','AirJumpAfterImageEffect','YeeParrySpark','YeeParryNot Accurate')]
     explosions=next(o.read() for o in env.objects if o.type.name=='AnimatorController' and o.peek_name()=='Foo Explode Animator Controller')
     burst_paths={}
+    # The projectile has its own Animator, separate from PlayerSpriteHolder.
+    # Its first sprite track belongs to the resting drone. The flying sprite
+    # and hit flash must use the other tracks even if their order changes.
+    grapple = next(o.read() for o in env.objects if o.type.name=='AnimatorController' and o.peek_name()=='grapple')
+    for ref in grapple.m_AnimationClips:
+        name=ref.read().m_Name
+        if name not in ('GrappleFlying','GrappleHitHookSpin'):continue
+        parts=('HackDrone/animator/SpriteHolder_Fishfly','HackDrone/animator/Light')
+        burst_paths[name]={zlib.crc32(path.encode()):i for i,path in enumerate(parts)}
+        contacts.append(ref.deref())
     for obj in env.objects:
         if obj.type.name!='AnimationClip':continue
         name=obj.peek_name()

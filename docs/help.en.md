@@ -10,14 +10,16 @@ Close the game and back up your saves. Keep the log from the failing session bef
 2. Search `BepInEx/LogOutput.log` for `YiSong`, `羿之歌` or `local.yisong`. If there is no load entry, check the active profile and installation path. For a manual install, look for `BepInEx/plugins/YiSong/YiSong.dll` and check for an extra folder level.
 3. If the plugin reports missing local assets, point the installer at both games and update. For the manual package, run [asset preparation](nexus.en.md) again. The DLL needs a local cache for animations and sound.
 
-### Preparation stops when Nine Sols is already modded
+### Preparation reports a missing isolated marker
 
-Close both games and keep the error message. If it mentions an existing `winhttp.dll` or Doorstop, disable the Nine Sols loader through its own manager, prepare the assets and restore the loader with that manager. Preserve existing files. For version errors, check the exact tools and versions in the [manual guide](nexus.en.md).
+Stop using the older tool. This build neither starts Nine Sols nor places a loader in its directory. Extract the whole archive and use its installer or [preparation script](nexus.en.md). Leave existing loaders and saves in place.
+
+**Xbox PC is experimental.** Browse each game in the Xbox app. Select the executable in its accessible `XboxGames` → `Content` folder. Custom libraries can be selected manually. Silksong must allow a local mod loader. Leave WindowsApps permissions unchanged. Setup reads Nine Sols assets offline without opening its game or saves. The platform handles saves and synchronization during play. Actual Store binaries, licensing and cloud saves are untested. If a conflict appears, quit without overwriting and leave `wgs` intact.
 
 ### I cannot find Setup or the same version still appears after updating
 
 - Select `-zh.zip` or `-en.zip` under [Release assets](https://github.com/reacher123/YiSong/releases/latest) and extract the entire archive. The smaller Nexus package requires manual setup. Remove the old installation first when changing methods.
-- The 0.1.9.1 revision kept its version number. Use the manager in the latest archive to update, or replace your manual plugin folder if you use Nexus. Keep saves and settings.
+- Update installer builds using the 0.2.0 manager. For Nexus, replace the whole plugin folder and run the new Prepare.py. Older five-dialog scripts are obsolete.
 
 ## The same doorway always freezes
 

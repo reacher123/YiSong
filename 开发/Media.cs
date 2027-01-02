@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
@@ -17,6 +17,7 @@ namespace NineWeave {
         readonly ActorRig rig=new ActorRig();
         readonly ActorAudio audio=new ActorAudio();
         readonly LocalActor local=new LocalActor();
+        internal LocalActor SceneCast {get{return local;}}
         readonly Sprite[] arrowSprites=new Sprite[3];
         public BowMode DrawMode;
         public Sprite Arrow(BowMode mode){return arrowSprites[(int)mode];}
@@ -137,6 +138,7 @@ namespace NineWeave {
                 Contact=precise?"YeeParrySpark":"YeeParryNot Accurate",Start=Time.time,Exploded=true});
         }
         internal bool Speak(string cue){return audio.PlayAction(cue);}
+        internal AudioClip VoiceClip(AudioClip clip,bool retort=false){return audio.VoiceClip(clip,retort);}
         internal bool AirJumpFx(HeroController h){
             if(!SourceRenderer||!local.Contact("AirJumpEffect",0,1).sprite)return false;
             Vector3 center=Fight.Origin(h);
@@ -439,6 +441,7 @@ namespace NineWeave {
         public string Diagnostic {get;private set;}
         public Vector3 BladePoint(Collider2D box){return local.BladePoint(box);}
         public void PowerBlade(bool paid){local.PoweredBlade=paid;}
+        public bool Confiscated {set{local.Confiscated=value;}}
         public IList<Collider2D> ActionTargets(int combo){return local.HitTargets(combo);}
         public bool IsReplaced {get{return hidden;}}
         HeroController hero;
@@ -570,6 +573,8 @@ namespace NineWeave {
             var bank=new DirectoryInfo(Path.Combine(path,"原作声音映射","事件音频"));
             if(bank.Exists&&(bank.Attributes&FileAttributes.ReparsePoint)==0&&(bank.Parent.Attributes&FileAttributes.ReparsePoint)==0){
                 var routes=new Dictionary<string,string>{
+                    {"VO_YiAdult_Emotion_DisdainHurt_v1","负伤短声#1"},{"VO_YiAdult_Emotion_DisdainHurt_v2","负伤短声#2"},
+                    {"VO_YiAdult_Emotion_DisdainHurt_v3","负伤短声#3"},{"VO_YiAdult_Emotion_DisdainHurt_v4","负伤短声#4"},
                     {"VO_YiAdult_Emotion_Struggle_v1","坠地喘息"},{"VO_YiAdult_Emotion_Struggle_v2","虚弱语音"},{"VO_YiAdult_Emotion_Struggle_v3","虚弱语音"},
                     {"CharSFX_ChargeParry_Success","无量成功"},{"CharSFX_ChargeParry_Cancel","无量取消"},
                     {"Player_SFX_PerfectReflect_Bullet","弹道格挡"},
@@ -589,7 +594,7 @@ namespace NineWeave {
                         owned.Add(clip);
                         if(clip.SetData(HeroPeakLimiter.Prepare(samples,ch),0)){
                             string suffix="#"+((action=="虚弱语音"||action=="坠地喘息")?stem.Substring(split-1,1):"")+stem.Substring(split+3);
-                            sounds["动作_"+action+suffix]=clip;
+                            sounds["动作_"+action+(action.IndexOf('#')<0?suffix:"")]=clip;
                             // The supplied 151.27s contact shares the enemy impact layers.
                             // Keep a separate cue for attachment, without allocating another clip.
                             
@@ -599,7 +604,32 @@ namespace NineWeave {
                 }
             }
             try{ConnectEvents(path,warn);}catch(Exception e){warn("声音映射不可用 "+e.Message);}
+            BuildBreathing();
             audio.Index(sounds);
+            local.Voices=audio;
+        }
+        void BuildBreathing(){
+            // The host's continuous weak track has rests between breaths.
+            // Space out three locally decoded takes instead of looping one
+            // short grunt every second. No work runs on the mixer thread.
+            var parts=new List<AudioClip>();
+            foreach(var item in sounds)if(item.Value&&(item.Key.StartsWith("动作_虚弱语音#",StringComparison.Ordinal)||
+                item.Key.StartsWith("动作_坠地喘息#",StringComparison.Ordinal)))parts.Add(item.Value);
+            if(parts.Count==0)return;
+            int hz=parts[0].frequency,ch=parts[0].channels;
+            int frames=Mathf.RoundToInt(13.32f*hz);
+            var pcm=new float[frames*ch];
+            int i=0;
+            foreach(float t in new[]{.08f,2.4f,5.15f,8.6f,10.64f}){
+                AudioClip c=parts[i++%parts.Count];int pos=Mathf.RoundToInt(t*hz)*ch;
+                if(c.channels!=ch||c.frequency!=hz||c.samples>hz*2||c.samples*ch>pcm.Length-pos)continue;
+                var clip=new float[c.samples*ch];
+                if(!c.GetData(clip,0))continue;
+                for(int b=0;b<clip.Length;b++)pcm[pos+b]=clip[b]*.77f;
+            }
+            var loop=AudioClip.Create("Yi - weak breathing",frames,ch,hz,false);
+            owned.Add(loop);
+            if(loop.SetData(pcm,0))sounds["动作_虚弱喘息循环"]=loop;
         }
         // Play the local event scores through the installed decoder. No audio files are written.
         void ConnectEvents(string path,Action<string> warn){
@@ -613,6 +643,12 @@ namespace NineWeave {
             var dir=Path.Combine(path,"原作声音映射","事件谱");
             var routes=new Dictionary<string,string>{
                 {"应答#1","VO_YiAdult_Emotion_Affirmation_v1"},{"应答#2","VO_YiAdult_Emotion_Affirmation_v2"},
+                {"发力#1","VO_YiAdult_Emotion_Anger_v1"},{"发力#2","VO_YiAdult_Emotion_Anger_v2"},
+                {"用力#1","VO_YiAdult_Emotion_Disdain_v1"},{"用力#2","VO_YiAdult_Emotion_Disdain_v3"},
+                {"呼唤#1","VO_YiAdult_Emotion_Summoning_v1"},{"呼唤#2","VO_YiAdult_Emotion_Summoning_v3"},
+                {"轻唤","VO_YiAdult_Emotion_Summoning_v2"},{"挑战","VO_YiAdult_Emotion_Anger_v4"},
+                {"苏醒声","VO_YiAdult_Emotion_Muted_v1"},{"惊醒声","VO_YiAdult_Emotion_Bewilderment_v1"},
+                {"吸收发力","VO_YiAdult_Emotion_Struggle_v1"},{"蓄势声","VO_YiAdult_Emotion_Muted_v3"},
                 {"疑问#1","VO_YiAdult_Emotion_Bafflement_v1"},{"思索#1","VO_YiAdult_Emotion_Think_v1"},
                 {"叹息#1","VO_YiAdult_Emotion_Sigh_v1"},
                 {"拉弓起手","CharSFX_Bow_Preattack"},{"穿云发射","CharSFX_Bow_Shoot_Penetrate"},
@@ -702,7 +738,97 @@ namespace NineWeave {
             Current="死亡";
             local.Show(h,"死亡","死亡","Die",age/1.833333f,false,basis,lastFeet);
         }
+        // Read the same usage flag the host toggles in TickSilkEat. Ordinary
+        // silk spending, taking a hit or swimming must never fake a drain tick.
+        static readonly System.Reflection.FieldInfo usageField=AccessTools.Field(typeof(SilkSpool),"usingSilk");
+        SilkSpool statusSpool;
+        List<SilkSpool.SilkUsingFlags> silkUsage;
+        int feedingSilk=-1;
+        float fedAt=-1;
+        bool Feeding(int silk){
+            var spool=SilkSpool.Instance;
+            if(!spool||usageField==null){feedingSilk=-1;fedAt=-1;return false;}
+            if(statusSpool!=spool||silkUsage==null){
+                statusSpool=spool;
+                silkUsage=usageField.GetValue(spool) as List<SilkSpool.SilkUsingFlags>;
+            }
+            bool eating=silkUsage!=null&&silkUsage.Contains(SilkSpool.SilkUsingFlags.Maggot);
+            // The flag spans the whole (long) drain. Flinch only on its final
+            // payment, not for seven seconds and not on cancelled drains.
+            if(!eating&&feedingSilk>silk)fedAt=Time.time;
+            feedingSilk=eating?silk:-1;
+            return fedAt>=0&&Time.time-fedAt<.23f;
+        }
+        int cellScene=-1;
+        tk2dSpriteAnimator cellActor;
+        MeshRenderer cellMesh;
+        PlayMakerFSM cellSequence;
+        AudioSource cellVoice;
+        bool cellHidden,previousCellHidden,previousCellMute;
+        void UncoverCell(){
+            if(!cellHidden)return;
+            local.LeaveCage();
+            if(cellMesh)cellMesh.forceRenderingOff=previousCellHidden;
+            if(cellVoice)cellVoice.mute=previousCellMute;
+            cellHidden=false;
+        }
+        void ForgetCell(){
+            UncoverCell();
+            cellActor=null;cellMesh=null;cellVoice=null;cellSequence=null;cellScene=-1;
+        }
+        // The Slab sequence hides the player mesh and animates a separate
+        // child of a swinging rigidbody. Only substitute that child's visuals.
+        bool PresentCell(HeroController h,bool bare,out string exitPose){
+            exitPose=null;
+            if(!bare||Opening||h.cState.dead||h.cState.hazardDeath){
+                if(cellScene!=-1)ForgetCell();return false;
+            }
+            var scene=UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if(scene.handle!=cellScene){
+                ForgetCell();
+                if(!scene.isLoaded)return false;
+                cellScene=scene.handle;
+                if(scene.name!="Slab_03")return false;
+                foreach(var door in scene.GetRootGameObjects()){
+                    if(door.name!="door_slabCaged")continue;
+                    var node=door.transform.Find("cage parent/cage/Hornet");if(!node)break;
+                    cellActor=node.GetComponent<tk2dSpriteAnimator>();cellMesh=node.GetComponent<MeshRenderer>();
+                    cellSequence=FSMUtility.LocateFSM(door,"Teleport Arrive");
+                    var loop=node.Find("Weak Loop");if(loop)cellVoice=loop.GetComponent<AudioSource>();
+                    break;
+                }
+            }
+            if(!cellSequence||!cellSequence.isActiveAndEnabled||cellSequence.Fsm.ActiveState==null){UncoverCell();return false;}
+            string state=cellSequence.ActiveStateName;
+            switch(state){
+                case "Hero Fling Out":case "Fling Anim 1":case "Fling Anim Loop":exitPose="破笼翻落";break;
+                case "Land":exitPose="破笼倒地";break;
+                case "Slab Title":case "Music":exitPose="破笼伏地";break;
+                case "Get Up":exitPose="破笼起身";break;
+            }
+            if(exitPose!=null||!cellActor||!cellMesh||!cellMesh.enabled||!cellMesh.gameObject.activeInHierarchy||
+                cellActor.CurrentClip==null||state=="Inert"||state=="Broken"||state=="Regain Control"){
+                UncoverCell();return false;
+            }
+            var clip=cellActor.CurrentClip;
+            string pose=ActorMotion.Cage(clip.name);
+            if(pose==null||(!cellHidden&&cellMesh.forceRenderingOff)){UncoverCell();return false;}
+            float ratio=ActorMotion.Ratio(cellActor.CurrentFrame,clip.frames.Length);
+            if(!local.ShowInCage(h,basis,cellMesh,pose,clip.name,ratio)){UncoverCell();return false;}
+            if(!cellHidden){
+                previousCellHidden=cellMesh.forceRenderingOff;
+                if(cellVoice){
+                    previousCellMute=cellVoice.mute;
+                    if(ActorAudio.Weak(cellVoice.clip)&&!local.SwapClip(cellVoice,cellVoice.clip))cellVoice.mute=true;
+                }
+                cellHidden=true;
+            }
+            cellMesh.forceRenderingOff=true;
+            Current=pose;Diagnostic="牢笼 "+clip.name+" "+local.SourceClip;
+            return true;
+        }
         public void Restore(){
+            ForgetCell();statusSpool=null;silkUsage=null;feedingSilk=-1;fedAt=-1;
             RestoreDeath();
             FocusVisuals(null);RestoreBind();UpdateBursts(true);audio.Restore();Current=null;healStart=-1;previousHealth=-1;lastClip=null;superReleased=false;
             RestoreVisual();
@@ -715,6 +841,7 @@ namespace NineWeave {
             if(body)body.enabled=false;
         }
         public void Detach(){
+            local.FreeCast();
             Restore();rig.Detach();local.Detach();if(body)Object.Destroy(body.gameObject);
             body=null;basis=null;hero=null;animator=null;lastClip=null;hostRenderers=null;hostRenderingOff=null;hostShadows=null;
         }
@@ -728,9 +855,9 @@ namespace NineWeave {
             var renderer=h.GetComponent<MeshRenderer>();if(!renderer)return;
             if(hero==h&&hostRenderers!=null)foreach(var r in hostRenderers)if(r)r.forceRenderingOff=true;
             hidden=true;
-            local.Show(h,motion,motion,"Idle",phase,false,renderer,pos,faceRight);
+            if(local.Show(h,motion,motion,"Idle",phase,false,renderer,pos,faceRight))local.GroundLesson(pos.y);
         }
-        public void HideActor(){local.Hide();if(body)body.enabled=false;}
+        public void HideActor(){UncoverCell();local.Hide();if(body)body.enabled=false;}
         internal bool Opening;
         internal float Drop;
         static readonly System.Reflection.FieldInfo swimControl=AccessTools.Field(typeof(HeroController),"waterCtrl");
@@ -763,6 +890,10 @@ namespace NineWeave {
                 hostShadows=new ShadowCastingMode[hostRenderers.Length];
                 for(int i=0;i<hostRenderers.Length;i++){hostRenderingOff[i]=hostRenderers[i].forceRenderingOff;hostShadows[i]=hostRenderers[i].shadowCastingMode;}
             }
+            var pd=PlayerData.instance;
+            bool bare=pd!=null&&pd.CurrentCrestID=="Cloakless";
+            string exitPose;
+            if(PresentCell(h,bare,out exitPose))return;
             if(!basis || !basis.enabled || (!hidden && basis.forceRenderingOff) || !animator || animator.CurrentClip==null){
                 Diagnostic="原角色渲染入口未就绪 Mesh="+(basis?basis.enabled.ToString():"null")+" hidden="+hidden+" hostClip="+(animator&&animator.CurrentClip!=null);
                 HideActor();return;
@@ -772,38 +903,60 @@ namespace NineWeave {
             }
             var clip=animator.CurrentClip;
             var current=animator.CurrentFrame;
-            string category=Locomotion(h,ActorMotion.Map(clip.name,h.VelocityCurrent.y>0,h.cState.airDashing));
+            string hostName=clip.name??"",firstSprite=null;
+            if(hostName.Length==0&&clip.frames!=null&&clip.frames.Length>0){
+                var f=clip.frames[0];
+                var sprites=f!=null&&f.spriteCollection?f.spriteCollection.spriteDefinitions:null;
+                if(sprites!=null&&(uint)f.spriteId<(uint)sprites.Length&&sprites[f.spriteId]!=null)firstSprite=sprites[f.spriteId].name;
+            }
+            string category=Locomotion(h,ActorMotion.FromClip(hostName,firstSprite,h.VelocityCurrent.y>0,h.cState.airDashing));
             // Throw Wait can reuse the charge artwork. A new charge begins with
             // Antic, never in the middle of the same needle's flight.
-            if(!clip.name.StartsWith("Super Jump",StringComparison.Ordinal)||clip.name=="Super Jump Antic"||category=="上冲收势")superReleased=false;
+            if(!hostName.StartsWith("Super Jump",StringComparison.Ordinal)||hostName=="Super Jump Antic"||category=="上冲收势")superReleased=false;
             else if(category=="上冲起跃"||category=="上冲飞升")superReleased=true;
             else if(superReleased&&category=="上冲蓄势")category="上冲起跃";
             if(h.cState.recoiling||h.cState.dead||h.cState.hazardDeath||h.cState.isCaptured)special=null;
-            if(NativeHud.DialogueActive()){special=null;category="对话";}
+            bool dialogue=NativeHud.DialogueActive();
+            if(dialogue){special=null;category=ActorMotion.Dialogue(category);}
             else if(h.cState.isCaptured)category="被抓";
             else if(h.cState.dead||h.cState.hazardDeath)category="死亡";
             else if(h.cState.recoiling)category="受击";
             if((h.controlReqlinquished&&!h.cState.swimming)||h.cState.isInCutsceneMovement||h.cState.needolinPlayingMemory)special=null;
             if(h.cState.needolinPlayingMemory)category="下弦织忆";
-            if(!Opening&&ActorMotion.Teaching(clip.name)&&!h.cState.hazardDeath&&!h.cState.dead&&!h.cState.recoiling&&!h.cState.isCaptured){
-                special=null;category=clip.name=="Weaver Pray End"?"收元":"抱元守一";
+            if(!Opening&&ActorMotion.Teaching(hostName)&&!h.cState.hazardDeath&&!h.cState.dead&&!h.cState.recoiling&&!h.cState.isCaptured){
+                special=null;category=hostName=="Weaver Pray End"?"收元":"抱元守一";
             }
             if(Opening)category=special=openingMotion;
-            else if(clip.name.StartsWith("Weak Walk")||clip.name.StartsWith("Weakened Stun")||clip.name=="Weak Rise To Idle"){
+            else if(hostName=="Weak Walk"||hostName=="Weak Walk Faster"){
                 special=null;category=Mathf.Abs(h.VelocityCurrent.x)>.15f?"虚弱行走":"虚弱待机";
             }
             string waterPose=Opening?null:WaterPose(h);
-            if(waterPose!=null&&special==null)category=waterPose;
+            if(waterPose!=null&&special==null&&category!="水中受力")category=waterPose;
+            bool maggot=h.cState.isMaggoted;
+            bool feeding=maggot&&!h.cState.swimming&&pd!=null&&Feeding(pd.silk);
+            if(!maggot||h.cState.swimming||h.cState.transitioning){feedingSilk=-1;fedAt=-1;feeding=false;}
+            if(!Opening&&pd!=null&&!h.cState.dead&&!h.cState.hazardDeath&&!h.cState.recoiling&&
+                !h.cState.needolinPlayingMemory&&waterPose==null){
+                string cage=exitPose??ActorMotion.Cage(hostName);
+                if(cage!=null){
+                    special=null;category=cage;
+                }else if((special=="冲刺"||special=="空中冲刺")&&(pd.IsAnyCursed||maggot||bare)){
+                    special=special=="冲刺"?"虚弱翻滚":"虚弱空翻";
+                }else if(!h.cState.isCaptured&&special==null&&!ActorMotion.Teaching(hostName)){
+                    category=ActorMotion.Affliction(hostName,category,pd.IsAnyCursed,maggot,bare,
+                        !dialogue&&feeding,h.cState.onGround);
+                }
+            }
             FocusVisuals(h);audio.Attach(h,sounds);
             SyncEvents(h,special,category,progress);
             if(healStart>=0&&progress<0)progress=Mathf.Clamp01((Time.time-healStart)/.83333f);
-            Current=special??category??clip.name;
-            bool restart=lastClip!=clip.name||current<lastFrame;
+            Current=special??category??hostName;
+            bool restart=lastClip!=hostName||current<lastFrame;
             if(special!=null)restart=false;
             float phase=Opening?progress:special!=null&&progress>=0?progress:ActorMotion.Ratio(current,clip.frames.Length);
-            audio.Update(special,clip.name,category,phase,restart);
-            lastClip=clip.name;lastFrame=current;
-            string key=Exists(special)?special:Exists(clip.name)?clip.name:category;
+            audio.Update(special,hostName,category,phase,restart);
+            lastClip=hostName;lastFrame=current;
+            string key=Exists(special)?special:Exists(hostName)?hostName:category;
             var box=h.GetComponent<Collider2D>();
             var foot=h.transform.position;
             if(box&&box.enabled)foot.y=box.bounds.min.y;
@@ -814,7 +967,7 @@ namespace NineWeave {
                 revivePending=false;PlayAction("复生事件",h);
             }
             if(special!="连击3")local.PoweredThird=false;
-            bool shown=local.Show(h,special,category,clip.name,phase,restart,basis,foot);
+            bool shown=local.Show(h,special,category,hostName,phase,restart,basis,foot);
             if(shown)local.ShowCorpse(basis);
             local.ShowNocked(shown&&special=="拉弓"?Arrow(DrawMode):null);
             UpdateBursts(false);
@@ -824,7 +977,7 @@ namespace NineWeave {
                 for(int i=0;i<hostRenderers.Length;i++)if(hostRenderers[i]){hostRenderers[i].forceRenderingOff=true;hostRenderers[i].shadowCastingMode=ShadowCastingMode.Off;}
                 hidden=true;return;
             }
-            Diagnostic="原作层级未返回显示 catalog="+local.Count+" key="+(special??category??clip.name);
+            Diagnostic="原作层级未返回显示 catalog="+local.Count+" key="+(special??category??hostName);
             if(!Exists(key)){RestoreVisual();return;}
             if(rig.Show(key,phase,foot,h.cState.facingRight,basis)){
                 if(body)body.enabled=false;

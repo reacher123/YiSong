@@ -10,18 +10,20 @@
 
 Play as Yi from *Nine Sols* in *Hollow Knight: Silksong*. Face an incoming strike, parry for Qi, then detonate a talisman to cash in internal damage. Use Tai-Chi Kick to bounce between bells, buds and saws.
 
-**0.1.9.1 · Combat input fix** · Windows x64 · Steam single player · Both games must be installed locally
+**0.2.0 · Bay, status effects and recovery** · Windows x64 · Steam single player · Both Silksong and Nine Sols must be installed locally
 
 ## Download and install
 
 | Download | Choose this for | Next step |
 | --- | --- | --- |
-| **[English installer ↓](https://github.com/reacher123/YiSong/releases/latest/download/YiSong-0.1.9.1-en.zip)** | First install or an update | Extract everything and run `YiSong-Setup.exe` |
-| [中文安装包 ↓](https://github.com/reacher123/YiSong/releases/latest/download/YiSong-0.1.9.1-zh.zip) | 中文界面与说明 | 完整解压，打开 `空洞骑士羿之歌-模组管理.exe` |
+| **[English installer ↓](https://github.com/reacher123/YiSong/releases/download/v0.2.0/YiSong-0.2.0-en.zip)** | First install or an update | Extract everything and run `YiSong-Setup.exe` |
+| [中文安装包 ↓](https://github.com/reacher123/YiSong/releases/download/v0.2.0/YiSong-0.2.0-zh.zip) | 中文界面与说明 | 完整解压，打开 `空洞骑士羿之歌-模组管理.exe` |
 | [Nexus Mods plugin](https://www.nexusmods.com/hollowknightsilksong/mods/1658?tab=files) | Manual setup in an existing mod environment | Follow the [dependency and preparation guide](docs/nexus.en.md) |
 
+Tested on Steam **1.1.33339 / 1.1.33404 / 1.1.33502**. Xbox PC users can try the [separate preview](https://github.com/reacher123/YiSong/releases/tag/v0.2.0-xgp.1) after reading the [offline check guide](docs/xbox.md). Store launch and cloud sync are still unverified.
+
 1. Close both games and back up your Silksong saves. YiSong shares your normal saves. A free slot is a good place to start.
-2. Check the two game paths, then choose **Install** or **Update**. First setup briefly starts an isolated Nine Sols session to prepare the local cache. Let it finish.
+2. Check both paths. Choose **Install** or **Update**. The first run reads local files without launching Nine Sols. Allow a few minutes.
 3. Launch Silksong through Steam. After landing, follow the prompt to heal. Walk left to meet Shanhai 9000. Press <kbd>F7</kbd> to switch between Yi and Hornet.
 
 > [!IMPORTANT]
@@ -57,12 +59,13 @@ Optional Nine Sols movement and sword rules can be enabled independently. Adjust
 | How do I move a crate, reach the second bell or play a music box? | [Traversal tips](docs/route.en.md#traversal-tips) |
 | How does damage change with Qi, upgrades and backstabs? | [Damage tables](BALANCE.md) · [All combinations, CSV](设计/羿之歌伤害表.csv) |
 | Missing UI, jade rewards or key conflicts? | [Troubleshooting and reports](docs/help.en.md) |
+### What changed in 0.2.0
 
-### 0.1.9.1 · Combat input fix
+A Water Flow talisman stays attached through a dash or wall slide. Quick Rise returns control after a hit during a cast. Stagger and hit-stop no longer eat through counter protection. Bounce off hanging lures in the fort and finish the captain fight even after a midair stagger.
 
-Qi stays visible through the talisman dash and charge. The meter updates once when the move ends. A miss or early cancel still costs one Qi. Hold Parry while healing or recovering from Unbounded Counter to start the next charge as soon as Yi is ready. Release at full charge. A quick tap during recovery will not trigger another counter.
+Curses, infestation and confiscation each change Yi’s abilities. Clawline keeps its original route and uses a butterfly grapple. New live poses and voice cues cover the Phantom finisher, lake entry and arena descent. Prerecorded cinematics and the middle of the dive are unchanged.
 
-Use **Update** in the newly downloaded installer, even if your installed version also reads 0.1.9.1. On Nexus, choose **Silk YiSong 0.1.9.1 - Input Fix**. [Full changelog](CHANGELOG.md)
+[Status effects and saves](docs/conditions.en.md) · [Changelog](CHANGELOG.md)
 
 ---
 

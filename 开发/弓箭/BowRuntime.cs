@@ -47,7 +47,7 @@ namespace NineWeave {
         }
         void Supply(){if(bow.Unlocked&&bow.GainRepository(1)>0)SaveBow();}
         bool TryBow(HeroController h,long now){
-            if(!bow.Unlocked)return false;
+            if(r.GearLocked||!bow.Unlocked)return false;
             if(fight.Casting||now<r.GuardUntil||r.Holding||r.ChargingGuard||h.cState.attacking||h.cState.dashing||h.cState.swimming||now<r.NextHit){ReleaseFeet();bow.Cancel();return false;}
             if(!bow.Aiming&&(Keys.Down(KeyConfig.Guard.Value)||Keys.Down(KeyConfig.Attack.Value)||Keys.Down(KeyConfig.Talisman.Value))){
                 ReleaseFeet();bow.Cancel();return false;

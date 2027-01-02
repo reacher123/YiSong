@@ -1,4 +1,4 @@
-﻿$release='0.1.9.1'
+﻿$release='0.2.0'
 $hashes=Get-Content "$PSScriptRoot\releases.json" -Raw -Encoding UTF8|ConvertFrom-Json
 $flavor=if($English){"$release/en"}else{$release}
 $dll="$PSScriptRoot\安装版本\$flavor\$brand.dll"
@@ -99,5 +99,5 @@ function Invoke-Upgrade($op){
   foreach($f in @($next)+@($jobs|Where-Object {$_}|ForEach-Object {"$($_.To).$id.tmp"})){if([IO.File]::Exists($f)){[IO.File]::Delete($f)}}
  }
  foreach($to in @($done)+@($receipt)){[IO.File]::Delete("$to.$id.old")}
- L "已更新至 $release。请通过 Steam 启动。" "Updated to $release. Launch through Steam."
+ L "已更新至 $release。请从原平台启动《丝之歌》。" "Updated to $release. Launch Silksong as usual."
 }

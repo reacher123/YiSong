@@ -129,6 +129,16 @@ def main():
     if a.phase in ('media','all'):
         ready.unlink(missing_ok=True)
         invoke('读取原作层级.py',[a.game/'NineSols_Data/data.unity3d',a.output])
+        actor=json.loads((a.output/'原作动作层级.json').read_text(encoding='utf-8'))
+        for name,count in [('GrappleFlying',4),('GrappleHitHookSpin',1)]:
+            clip=next((v for v in actor['clips'] if v['name']=='Contact/'+name),None)
+            track=next((v for v in clip['tracks'] if v['node']==0 and v['kind']=='sprite'),None) if clip else None
+            if not track or len(set(track['values']))<count:
+                raise ValueError('钩索动画不完整 '+name)
+            for i in set(track['values']):
+                if not (a.output/clip['sprites'][round(i)]).is_file():
+                    raise ValueError('缺少钩索特效 '+name)
+        del actor
         invoke('读取九日资源.py',[a.game/'NineSols_Data/data.unity3d','--assets',
             '--entry','resources.assets','--entry','sharedassets0.assets',
             '--entry','globalgamemanagers.assets','--entry','Resources/unity_builtin_extra',

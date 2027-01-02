@@ -2,7 +2,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
-[assembly:System.Reflection.AssemblyFileVersion("0.1.9.1")]
+[assembly:System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.2.0.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.2.0")]
 [assembly:System.Reflection.AssemblyProduct("空洞骑士羿之歌")]
 class Setup {
  [STAThread] static int Main(){

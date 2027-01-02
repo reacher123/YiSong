@@ -3,6 +3,8 @@ using System.IO;
 using BepInEx;
 using UnityEngine;
 [assembly:System.Reflection.AssemblyVersion("@VERSION@")]
+[assembly:System.Reflection.AssemblyFileVersion("@VERSION@")]
+[assembly:System.Reflection.AssemblyInformationalVersion("@VERSION@")]
 [BepInPlugin("local.yisong","YiSong","@VERSION@")]
 public sealed class YiProfile : BaseUnityPlugin {
  internal static YiProfile Instance;

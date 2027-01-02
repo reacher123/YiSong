@@ -61,14 +61,29 @@ namespace NineWeave {
         // PlayerFooAttackState enters the next state at hit frame 20. Events
         // in the three follow-up clips use separate clocks (60 authored fps).
         const int HitEnd=334, AllStrike=750, VariableStrike=67, FlowDelay=1750;
-        long releasing,flowStart;
+        long releasing;
         sealed class PendingFlow {
             internal long due;
             internal Collider2D first,second,third;
-            internal HealthManager owner;
+            internal HealthManager owner,secondOwner,thirdOwner;
             internal int paid,damage;
         }
         readonly List<PendingFlow> pending=new List<PendingFlow>();
+        public bool HasFlow{get{return pending.Count!=0;}}
+        // The automatic seal belongs to the target from first contact. Only
+        // the follow-through and the HUD settlement belong to the caster.
+        void AttachFlow(Rules r){
+            if(power>1)r.ReserveCast(power-1);
+            pending.Add(new PendingFlow{due=castStart+FlowDelay,first=primary,second=second,third=third,
+                owner=crossed,secondOwner=Enemy(second),thirdOwner=Enemy(third),
+                paid=power,damage=r.Blast(power,true,false)});
+            if(Mark!=null){
+                Mark(primary,0);if(second)Mark(second,0);if(third)Mark(third,0);
+            }
+        }
+        public void EndFlowMotion(){
+            if(automatic&&attached!=0)FinishCast();
+        }
         public void CastMotion(long now,ref string motion,ref float ratio){
             if(!Casting)return;
             if(attached==0||now-castStart<65){motion="贴符";ratio=Mathf.Clamp01((now-castStart+windup)/(windup>0?650f:450f));return;}
@@ -164,16 +179,21 @@ namespace NineWeave {
                 }
             }
         }
+        bool DetonateFlow(HeroController h,Rules r,PendingFlow f,Collider2D c,HealthManager owner){
+            if(!c&&!owner)return false;
+            if(c!=primary&&c!=second&&c!=third)Unmark(c);
+            // A phase transition can replace just one hurtbox. Keep each
+            // attached enemy's identity, never search for a nearby substitute.
+            var contact=ValidBox(c,owner);
+            return contact&&Burst(h,contact,r,f.damage,f.paid);
+        }
         public void TickFlow(HeroController h,PlayerData d,Rules r,long now){
             for(int i=pending.Count-1;i>=0;i--){
                 var f=pending[i];if(now<f.due)continue;
                 pending.RemoveAt(i);
-                bool hit=false;
-                foreach(var c in new[]{f.first,f.second,f.third}){
-                    if(!c)continue;
-                    if(c!=primary&&c!=second&&c!=third)Unmark(c);
-                    hit|=Burst(h,c==f.first?ValidBox(c,f.owner):c,r,f.damage,f.paid);
-                }
+                bool hit=DetonateFlow(h,r,f,f.first,f.owner);
+                hit|=DetonateFlow(h,r,f,f.second,f.secondOwner);
+                hit|=DetonateFlow(h,r,f,f.third,f.thirdOwner);
                 if(hit&&r.Jade(21))Retrieve(d);
                 if(hit)Mod.Pulse(h,2);
                 if(hit&&actions.Sound!=null)actions.Sound("引爆"+f.paid,h);
@@ -229,7 +249,7 @@ namespace NineWeave {
                     BindEnemy(primary,r.Jade(7));
                     if(second)BindEnemy(second,r.Jade(7));
                     if(third)BindEnemy(third,r.Jade(7));
-                    if(automatic){if(power>1)r.ReserveCast(power-1);}
+                    if(automatic)AttachFlow(r);
                     else until=attached+HitEnd+(variable?1584:AllStrike);
                 }
             }
@@ -467,23 +487,21 @@ namespace NineWeave {
                     if(stopped){FinishCast();return "贴符落空";}
                     return null;
                 }
+                if(automatic){
+                    if(now-attached<HitEnd)return null;
+                    FinishCast();return "行云流水附着，恢复行动";
+                }
                 if(!Vital(primary,true)){
                     var replacement=ValidBox(primary,crossed);
                     if(!replacement){FinishCast();return "目标已离开";}
                     Unmark(primary);primary=replacement;
                 }
                 long elapsed=now-attached-HitEnd;
-                int dots=automatic||elapsed<0?0:variable?(releasing>0?power:r.VariableCost(elapsed,1)):power;
+                int dots=elapsed<0?0:variable?(releasing>0?power:r.VariableCost(elapsed,1)):power;
                 if(variable&&dots>lastDot&&actions.Sound!=null)actions.Sound("注气提示",h);
                 lastDot=dots;
                 if(Mark!=null){
                     Mark(primary,dots);if(second)Mark(second,dots);if(third)Mark(third,dots);
-                }
-                if(automatic){
-                    if(elapsed<0)return null;
-                    pending.Add(new PendingFlow{due=flowStart+FlowDelay,owner=crossed,first=primary,second=second,third=third,
-                        paid=power,damage=r.Blast(power,true,false)});
-                    FinishCast();return "行云流水附着，恢复行动";
                 }
                 bool held=Keys.Held(KeyConfig.Talisman.Value);
                 if(releasing==0&&variable&&(!held||now>=until)&&dots>0){
@@ -586,7 +604,7 @@ namespace NineWeave {
                     float chargeRange;
                     int chargeDamage=r.ReleaseCharge(now,link.Charge,link.Recovery,low,out chargeRange);
                     actions.StopCharge();
-                    if(chargeDamage>0){actions.Swing(h,now,Rules.SwordDamage(chargeDamage,KeyConfig.BladeTenths),chargeRange,r.Combo);return "乾坤剑";}
+                    if(chargeDamage>0){actions.Swing(h,now,r.MeleeDamage(Rules.SwordDamage(chargeDamage,KeyConfig.BladeTenths)),chargeRange*r.MeleeReach,r.Combo);return "乾坤剑";}
                 }else if((r.Access&2)!=0&&now>=r.NextHit){
                     if(r.Instant || r.SwordTime(now)>link.Charge)actions.Charge(h,r.ChargeReady(now,link.Charge),now);
                 }
@@ -605,7 +623,7 @@ namespace NineWeave {
                 variable=adjust;castStart=now+windup;
                 direction=h.cState.facingRight?1:-1;travel=0;travelLimit=Reach;crossed=null;stopped=swing=false;attached=0;
                 actions.ExitForm(now,r);actions.StopCharge();actions.InterruptBlade();sealBuffer=buffered=0;automatic=flow;power=cost;lastDot=0;r.Holding=false;
-                flowStart=castStart;until=castStart+FlowDelay;
+                until=castStart+FlowDelay;
                 Advance(h,r,now);
                 return variable?"收放自如":flow?"行云流水":"一气贯通 · 按住 "+KeyConfig.Label(KeyConfig.Talisman.Value);
             }
@@ -625,7 +643,7 @@ namespace NineWeave {
             }
             bool sprint=!KeyConfig.SolSword&&dashBuffered&&(!air||now-lastSprint<100);
             if(r.Combo==0||(!sprint&&r.Combo>=1&&r.Combo<=3))amount=Rules.SwordDamage(amount,KeyConfig.BladeTenths);
-            actions.Swing(h,now,amount,range,r.Combo);
+            actions.Swing(h,now,r.MeleeDamage(amount),range*r.MeleeReach,r.Combo);
             if(sprint){dashBuffered=false;actions.DodgeSlash(now-lastSprint<450?sprintSpeed:h.VelocityCurrent.x);return "冲刺斩";}
             return r.Combo==0?"乾坤剑":"三元剑 · "+r.Combo;
         }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using System.Diagnostics;
@@ -7,11 +7,14 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Threading;
 
-// Integrate alongside Launcher.cs. Replace its PrepareActor() call with PrepareCompleteActor().
-// Resource names: payload.完整读取器.exe, payload.NineMenu.dll, payload.NineIsolation.dll,
-// plus existing payload.winhttp.dll and BepInEx/core resources.
+// The importer runs only against read-only asset files. In particular no game
+// process, injected UI exporter, save redirection or store account is involved.
 partial class Launcher {
-    const string CompleteVersion="complete-1";
+#if YISONG_PROFILE
+    const string CompleteVersion="profile-offline-1";
+#else
+    const string CompleteVersion="complete-offline-1";
+#endif
     static string PrepQuote(string s){if(s.IndexOf('"')>=0)throw new ArgumentException("路径含无效引号");return "\""+s+"\"";}
     static string PrepHash(byte[] bytes){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(bytes)).Replace("-","");}
     static void PrepWrite(string path,byte[] bytes){
@@ -28,26 +31,63 @@ partial class Launcher {
         string[] bundles=Directory.GetFiles(aa,"defaultlocalgroup*.bundle",SearchOption.AllDirectories);Array.Sort(bundles,StringComparer.Ordinal);
         if(bundles.Length==0)throw new FileNotFoundException("未找到九日原生界面Addressables。");
         foreach(string bundle in bundles){var f=new FileInfo(bundle);b.Append('|').Append(f.FullName.Substring(donor.Length)).Append(':').Append(f.Length).Append(':').Append(f.LastWriteTimeUtc.Ticks);}
-        b.Append(PrepHash(Content("完整读取器.exe"))).Append(PrepHash(Content("NineMenu.dll"))).Append(PrepHash(Content("NineIsolation.dll")));
+        b.Append('|').Append(PrepHash(LayoutBytes()));
+#if YISONG_PROFILE
+        var inputs=Directory.GetFiles(project,"*.py");
+        Array.Sort(inputs,StringComparer.Ordinal);
+        foreach(var file in inputs)b.Append('|').Append(Path.GetFileName(file)).Append(':').Append(PrepHash(File.ReadAllBytes(file)));
+#else
+        b.Append('|').Append(PrepHash(Content("完整读取器.exe")));
+#endif
         return PrepHash(Encoding.UTF8.GetBytes(b.ToString())).Substring(0,24);
     }
-    static string PrepSaveDigest(){
-        var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),@"AppData\LocalLow\RedCandleGames\NineSols");
-        var b=new StringBuilder();
-        if(Directory.Exists(root)){
-            string[] files=Directory.GetFiles(root,"*",SearchOption.AllDirectories);Array.Sort(files,StringComparer.Ordinal);
-            foreach(string f in files){
-                // Compare all regular files below formal save slot directories, including metadata.
-                string rel=f.Substring(root.Length);
-                if(!System.Text.RegularExpressions.Regex.IsMatch(rel,@"(?i)\\saveslot\d"))continue;
-                b.Append(rel).Append(':').Append(PrepHash(File.ReadAllBytes(f))).Append('\n');
+    static byte[] LayoutBytes(){
+        using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.OfflineLayout.tsv")){
+            if(s==null)throw new InvalidDataException("缺少离线界面索引 / Missing offline UI bindings.");
+            using(var m=new MemoryStream()){s.CopyTo(m);return m.ToArray();}
+        }
+    }
+    // Input records refer to named sprites in the player's own installation.
+    // Assets, save-specific captions and inventory counts are not embedded.
+    static string WriteBindings(string cache){
+        var groups=new[]{new StringBuilder(),new StringBuilder(),new StringBuilder(),new StringBuilder()};
+        int skills=0,jades=0,hud=0,panels=0;
+        using(var text=new StringReader(new UTF8Encoding(false,true).GetString(LayoutBytes()))){
+            string line;
+            while((line=text.ReadLine())!=null){
+                string kind=line.Split('\t')[0];
+                int n;
+                switch(kind){
+                    case "NW-UI-1": case "META":case "I":case "T":n=0;break;
+                    case "R":panels++;n=0;break;
+                    case "S":skills++;n=1;break;
+                    case "J":jades++;n=1;break;
+                    case "C":case "K":case "V":n=2;break;
+                    case "NW-HUD-1":n=3;break;
+                    case "P":hud++;n=3;break;
+                    default:throw new InvalidDataException("Unknown UI binding: "+kind);
+                }
+                groups[n].Append(line).Append('\n');
             }
         }
-        return PrepHash(Encoding.UTF8.GetBytes(b.ToString()));
+        if(skills!=36||jades!=28||hud!=123||panels!=2051)
+            throw new InvalidDataException("界面索引不完整 / Incomplete offline UI bindings.");
+        var folder=Path.Combine(cache,"layout-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        // Both panels have final coordinates in the merged layout. The reader
+        // consumes the same coordinates for each of its two page passes.
+        var names=new[]{"原生经络布局.tsv","原生菜单绑定.tsv","原生菜单选择.tsv","原作HUD精灵.tsv","原生玉石布局.tsv"};
+        for(int i=0;i<names.Length;i++)PrepWrite(Path.Combine(folder,names[i]),Encoding.UTF8.GetBytes(groups[i%4].ToString()));
+        return Path.Combine(folder,names[0]);
     }
     static void PrepImport(string tool,string cache,string phase,string layout){
         var log=new StringBuilder();
-        var info=new ProcessStartInfo(tool,"--game "+PrepQuote(donor)+" --output "+PrepQuote(cache)+" --phase "+phase+(layout==null?"":" --layout "+PrepQuote(layout))){
+        string args="--game "+PrepQuote(donor)+" --output "+PrepQuote(cache)+" --phase "+phase+
+            (layout==null?"":" --layout "+PrepQuote(layout));
+#if YISONG_PROFILE
+        args="-B -X utf8 "+PrepQuote(Path.Combine(project,"完整读取器.py"))+" "+args;
+#endif
+        var info=new ProcessStartInfo(tool,args){
             WorkingDirectory=cache,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
         using(var p=new Process{StartInfo=info}){
@@ -59,49 +99,44 @@ partial class Launcher {
             if(p.ExitCode!=0)throw new InvalidDataException("原作资源准备失败，详细记录：\n"+Path.Combine(cache,"准备-"+phase+".log"));
         }
     }
-    static void PrepExportUi(string root){
-        if(Process.GetProcessesByName("NineSols").Length!=0)throw new InvalidOperationException("《九日》正在运行，请保存并退出后再准备。");
-        string hook=Path.Combine(donor,"winhttp.dll");byte[] loader=Content("winhttp.dll");bool placedHook=false;
-        if(File.Exists(hook)||File.Exists(Path.Combine(donor,"doorstop_config.ini")))throw new InvalidOperationException("九日存在其他加载环境，未修改现有文件。");
-        string before=PrepSaveDigest();
-        Directory.CreateDirectory(Path.Combine(root,"saves"));
-        foreach(string file in Files(true))if(file.StartsWith(@"BepInEx\core\",StringComparison.Ordinal))PrepWrite(Path.Combine(root,file),Content(file));
-        PrepWrite(Path.Combine(root,@"BepInEx\plugins\NineMenu.dll"),Content("NineMenu.dll"));
-        PrepWrite(Path.Combine(root,@"BepInEx\patchers\NineIsolation.dll"),Content("NineIsolation.dll"));
-        File.WriteAllText(Path.Combine(root,"request"),"NW5 0 63 2160 0 0",Encoding.ASCII);
-        string args="-batchmode -nographics -noaudio --doorstop-enabled true --doorstop-target-assembly "+PrepQuote(Path.Combine(root,@"BepInEx\core\BepInEx.Preloader.dll"))+" -logFile "+PrepQuote(Path.Combine(root,"player.log"))+" -silent-crashes";
-        var info=new ProcessStartInfo(Path.Combine(donor,"NineSols.exe"),args){WorkingDirectory=donor,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
-        info.EnvironmentVariables["NW_NATIVE_SESSION"]=root;info.EnvironmentVariables["NW_NATIVE_TEST"]="1";info.EnvironmentVariables["SteamAppId"]="1809540";
-        foreach(string key in new[]{"SteamGameId","DOORSTOP_INITIALIZED","DOORSTOP_DISABLE","DOORSTOP_INVOKE_DLL_PATH","DOORSTOP_MANAGED_FOLDER_DIR","DOORSTOP_PROCESS_PATH","DOORSTOP_DLL_SEARCH_DIRS","DOORSTOP_CORLIB_OVERRIDE_PATH","MONO_PATH","NINEWEAVE_ROOT","NINEWEAVE_REPORT","NINEWEAVE_LAUNCHER"})info.EnvironmentVariables.Remove(key);
-        try{
-            if(Process.GetProcessesByName("NineSols").Length!=0)throw new InvalidOperationException("九日已经启动。");
-            PrepWrite(hook,loader);placedHook=true;
-            using(var p=Process.Start(info)){
-                if(!p.WaitForExit(140000)){if(!p.HasExited){p.Kill();p.WaitForExit();}throw new TimeoutException("九日隔离界面准备超时，保留日志："+root);}
-                if(p.ExitCode!=0)throw new InvalidDataException("九日隔离界面导出失败，保留日志："+root);
-            }
-            foreach(string name in new[]{"isolated","result","原生经络布局.tsv","原生玉石布局.tsv","原生菜单绑定.tsv","原生菜单选择.tsv"})
-                if(!File.Exists(Path.Combine(root,name)))throw new InvalidDataException("九日隔离导出缺少 "+name+"，保留日志："+root);
-            if(File.ReadAllText(Path.Combine(root,"isolated"))!=Path.Combine(root,"saves"))throw new InvalidDataException("九日隔离路径验证失败。");
-        }finally{
-            if(placedHook&&Process.GetProcessesByName("NineSols").Length==0&&Same(hook,loader))File.Delete(hook);
-            if(before!=PrepSaveDigest())throw new InvalidDataException("九日正式存档校验发生变化，已停止。记录："+root);
+    static string PrepCache(string parent,string interpreter){
+        string cache=Path.GetFullPath(Path.Combine(parent,CompleteVersion+"-"+PrepSignature()));
+        var source=Path.GetFullPath(donor).TrimEnd('\\','/')+"\\";
+        if(cache.StartsWith(source,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("缓存须位于《九日》目录外 / Select a cache outside Nine Sols.");
+        Directory.CreateDirectory(cache);
+        string reader;
+#if YISONG_PROFILE
+        reader=interpreter;
+#else
+        reader=Path.Combine(cache,"完整读取器.exe");
+        byte[] bytes=Content("完整读取器.exe");
+        if(!Same(reader,bytes)){
+            if(File.Exists(reader))File.Delete(reader);
+            PrepWrite(reader,bytes);
         }
+#endif
+        var marker=Path.Combine(cache,"完整准备完成.json");
+        if(File.Exists(marker)){
+            try{PrepImport(reader,cache,"validate",null);return cache;}
+            catch(InvalidDataException){/* missing or interrupted cache: recreate from the local files */}
+        }
+        // "all" runs both passes under one validation. Neither pass can fall
+        // back to running the game, even for unsupported releases.
+        PrepImport(reader,cache,"all",WriteBindings(cache));
+        if(!File.Exists(marker))throw new InvalidDataException("未生成完整缓存 / Cache validation did not finish.");
+        return cache;
     }
+#if !YISONG_PROFILE
     static string PrepareCompleteActor(){
         bool owned;
         using(var gate=new Mutex(true,@"Local\NineWeave_Native",out owned)){
             if(!owned)throw new InvalidOperationException("另一项九日准备工作正在运行。");
-            string cache=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NineWeave","角色",CompleteVersion+"-"+PrepSignature());
-            Directory.CreateDirectory(cache);
-            string tool=Path.Combine(cache,"完整读取器.exe");byte[] bytes=Content("完整读取器.exe");
-            if(!Same(tool,bytes)){if(File.Exists(tool))File.Delete(tool);PrepWrite(tool,bytes);}
-            if(File.Exists(Path.Combine(cache,"完整准备完成.json"))){PrepImport(tool,cache,"validate",null);return cache;}
-            PrepImport(tool,cache,"media",null);
-            string root=Path.Combine(cache,"隔离界面-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
-            PrepExportUi(root);
-            PrepImport(tool,cache,"ui",Path.Combine(root,"原生经络布局.tsv"));
-            return cache;
+            var appData=Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if(String.IsNullOrEmpty(appData)||!Path.IsPathRooted(appData))
+                appData=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return PrepCache(Path.Combine(appData,"NineWeave","角色"),null);
         }
     }
+#endif
 }

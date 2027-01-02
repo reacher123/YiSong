@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Diagnostics;
 using BepInEx;
@@ -7,8 +7,13 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using HarmonyLib;
 
+#if INSTALLED && !YISONG_PROFILE
+[assembly:System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.2.0.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.2.0")]
+#endif
 namespace NineWeave {
-    [BepInPlugin(Id,"空洞骑士羿之歌","0.1.9.1")]
+    [BepInPlugin(Id,"空洞骑士羿之歌","0.2.0")]
     public sealed partial class Mod : BaseUnityPlugin {
 #if INSTALLED
         const string Id="local.yisong";
@@ -118,6 +123,19 @@ namespace NineWeave {
         bool lessonActive,proxyHidden,executionStarted;
         MeshRenderer proxy;
         GameObject lessonOwner;
+        PlayMakerFSM lessonControl;
+        static void ScenePool(GameObject __0,GameObject __1){
+            var p=live;
+            if(p&&!p.probe&&p.media!=null)p.media.SceneCast.RegisterPool(__0,__1);
+        }
+        static void SceneCreated(HutongGames.PlayMaker.Actions.CreateObject __instance){
+            var target=__instance.storeObject;
+            if(target!=null&&!target.IsNone)SceneCorpse(target.Value);
+        }
+        static void SceneCorpse(GameObject __result){
+            var p=live;
+            if(p&&!p.probe&&p.media!=null)p.media.SceneCast.RegisterFinisher(__result);
+        }
         void YieldExecution(){
             executionStarted=true;Prompt(false);
             media.HideActor();
@@ -125,20 +143,21 @@ namespace NineWeave {
         }
         void BeginLesson(GameObject owner){
             Reset(false);lessonOwner=owner;executionStarted=false;lessonActive=true;holdAt=releaseAt=-1;
+            lessonControl=FSMUtility.LocateFSM(owner,"Control");
             foreach(var mesh in Resources.FindObjectsOfTypeAll<MeshRenderer>())
-                if(mesh.name=="DC Hornet"&&mesh.gameObject.scene==owner.scene){proxy=mesh;proxyHidden=mesh.forceRenderingOff;mesh.forceRenderingOff=true;break;}
+                if(mesh.name=="DC Hornet"&&mesh.gameObject.scene==owner.scene){media.SceneCast.TakeDouble(mesh,lessonControl);proxy=mesh;proxyHidden=mesh.forceRenderingOff;mesh.forceRenderingOff=true;break;}
         }
         bool lessonReturn;
         void ReturnFromLesson(){
             lessonReturn=true;
-            if(proxy)proxy.forceRenderingOff=true;
+            if(proxy){media.SceneCast.TakeDouble(proxy);proxy.forceRenderingOff=true;}
         }
         void EndLesson(bool completed=false){
             lessonReturn=false;
             // DC Hornet stays in its finishing pose through End Pause and End Recover.
             // It is a one-shot cutscene double, separate from the playable Hornet.
             if(proxy)proxy.forceRenderingOff=completed||proxyHidden;
-            proxy=null;lessonOwner=null;lessonActive=false;Prompt(false);holdAt=releaseAt=-1;
+            proxy=null;lessonOwner=null;lessonControl=null;lessonActive=false;Prompt(false);holdAt=releaseAt=-1;
         }
         bool PresentLesson(){
             if(!lessonActive)return false;
@@ -149,8 +168,8 @@ namespace NineWeave {
                 if(mesh&&mesh.enabled&&h.gameObject.activeInHierarchy){EndLesson(true);return false;}
                 if(proxy&&proxy.gameObject.activeInHierarchy){
                     var at=proxy.transform.position;
-                    var ground=Physics2D.Raycast((Vector2)at+Vector2.up*.35f,Vector2.down,7f,1<<(int)PhysLayers.TERRAIN);
-                    if(ground.collider&&!ground.collider.isTrigger)at.y=ground.point.y;
+                    float ground;
+                    if(LocalActor.BridgeBelow(at,out ground))at.y=ground;
                     media.Lesson(h,at,"待机",0,h.cState.facingRight);
                     return true;
                 }
@@ -159,6 +178,14 @@ namespace NineWeave {
             if(executionStarted){
                 if(!lessonOwner&&!h.controlReqlinquished&&!GameObject.Find("双技能说明")){EndLesson();return false;}
                 if(nativeHud!=null)nativeHud.ConcealHost();
+                // During the freeze the control FSM briefly hands the pose
+                // back to the main hero, then the cutscene animator takes it.
+                if(lessonControl&&lessonControl.ActiveStateName=="Hornet Parry"){
+                    Vector3 point=h.transform.position;
+                    float freezeFloor;
+                    if(LocalActor.BridgeBelow(point,out freezeFloor))point.y=freezeFloor;
+                    media.Lesson(h,point,"蓄力反击",Mathf.Clamp01((Time.unscaledTime-releaseAt)*60f/31f),lessonOwner.transform.position.x>point.x);
+                }else media.HideActor();
                 return true;
             }
             float held=holdAt<0?0:Time.unscaledTime-holdAt;
@@ -166,8 +193,8 @@ namespace NineWeave {
             if(nativeHud!=null)nativeHud.ConcealHost();
             var pos=proxy&&proxy.gameObject.activeInHierarchy?proxy.transform.position:h.transform.position;
             // The proxy pivot is above its feet. Only move the visual, never the boss or the hero collider.
-            var floor=Physics2D.Raycast((Vector2)pos+Vector2.up*.35f,Vector2.down,7f,1<<(int)PhysLayers.TERRAIN);
-            if(floor.collider&&!floor.collider.isTrigger)pos.y=floor.point.y;
+            float floor;
+            if(LocalActor.BridgeBelow(pos,out floor))pos.y=floor;
             // Phantom and the cutscene double can swap sides independently of the hidden hero.
             bool toward=lessonOwner?lessonOwner.transform.position.x>pos.x:h.cState.facingRight;
             if(releaseAt>=0)media.Lesson(h,pos,"蓄力反击",Mathf.Clamp01((Time.unscaledTime-releaseAt)*60f/31f),toward);
@@ -275,7 +302,20 @@ namespace NineWeave {
         }
         string receipt;
         long probeAt,quitAt;
+        // Microsoft Store package versions may add a trailing zero to the
+        // same Unity build. Do not accept a different revision by prefix.
+        internal static bool SupportsGame(string raw) {
+            if(string.IsNullOrEmpty(raw))return false;
+            var v=raw.Trim();
+            if(v.EndsWith(".0",StringComparison.Ordinal))v=v.Substring(0,v.Length-2);
+            return v=="1.1.33339"||v=="1.1.33404"||v=="1.1.33502";
+        }
         void Awake() {
+            if(!SupportsGame(Application.version)){
+                Logger.LogError("YiSong: unsupported Silksong build "+Application.version+
+                    " (expected 1.1.33339, 1.1.33404 or 1.1.33502).");
+                enabled=false;return;
+            }
 #if !GAMEPLAY_ONLY
             InitLocalInstall();
             string donor=Environment.GetEnvironmentVariable("NINEWEAVE_ROOT");
@@ -287,7 +327,7 @@ namespace NineWeave {
             probe=Environment.GetEnvironmentVariable("NINEWEAVE_CHECK")=="menu";
             try {
                 KeyConfig.Bind(Config);
-                if(Application.version!="1.1.33404"&&Application.version!="1.1.33502")throw new InvalidOperationException("游戏版本不匹配");
+                Logger.LogInfo("YiSong | Silksong "+Application.version+" | "+Application.platform);
 #if !GAMEPLAY_ONLY
                 link=Link.Read(donor);
                 string localMedia=Environment.GetEnvironmentVariable("NINEWEAVE_MEDIA");
@@ -300,7 +340,7 @@ namespace NineWeave {
                     Logger.LogInfo(media.Status);
                     fight.actions.Sound=media.PlayAction;fight.actions.Wave=media.Wave;fight.actions.PowerBlade=media.PowerBlade;
                     fight.ReturnArrow=delegate(Vector3 from){
-                        if(bow.Unlocked&&bow.GainAmmo(1)>0){SaveBow();media.ArrowReturn(from);}
+                        if(!r.GearLocked&&bow.Unlocked&&bow.GainAmmo(1)>0){SaveBow();media.ArrowReturn(from);}
                     };
                     fight.actions.RootTrack=media.Displacement;fight.actions.HitFlash=media.HitFlash;fight.Mark=media.Mark;fight.Impact=media.FooImpact;
                     fight.actions.HitTargets=media.ActionTargets;fight.actions.BladePoint=media.BladePoint;
@@ -320,6 +360,9 @@ namespace NineWeave {
                 patch.Patch(AccessTools.PropertyGetter(typeof(ChainSequence),"IsPlaying"),prefix:new HarmonyMethod(typeof(Mod),"WaitForRoom"));
                 patch.Patch(AccessTools.Method(typeof(ChainSequence),"Begin"),prefix:new HarmonyMethod(typeof(Mod),"FirstRoom"));
                 patch.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.FsmState),"OnEnter"),prefix:new HarmonyMethod(typeof(Mod),"StartArrival"));
+                patch.Patch(AccessTools.Method(typeof(ObjectPool),"AddSpawnedObject"),postfix:new HarmonyMethod(typeof(Mod),"ScenePool"));
+                patch.Patch(AccessTools.Method(typeof(EnemyDeathEffects),"EmitCorpse"),postfix:new HarmonyMethod(typeof(Mod),"SceneCorpse"));
+                patch.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.CreateObject),"OnEnter"),postfix:new HarmonyMethod(typeof(Mod),"SceneCreated"));
 #endif
 #if !GAMEPLAY_ONLY
                 patch.Patch(AccessTools.Method(typeof(UIMsgProxy),"SetIsInMsg"),postfix:new HarmonyMethod(typeof(NativeHud),"MessageState"));
@@ -336,6 +379,8 @@ namespace NineWeave {
                     foreach(var soundMethod in AccessTools.GetDeclaredMethods(type))
                         if(soundMethod.GetMethodBody()!=null&&(soundMethod.Name.StartsWith("SpawnAndPlay")||soundMethod.Name=="PlayOnSource"))
                             patch.Patch(soundMethod,transpiler:new HarmonyMethod(typeof(Mod),"HeroClipCalls"));
+                PatchSceneSound();
+                SceneManager.sceneLoaded+=SceneSoundReady;
                 var table=AccessTools.TypeByName("RandomAudioClipTableExtensions");
                 if(table!=null)foreach(var methodInfo in AccessTools.GetDeclaredMethods(table)){
                     var args=methodInfo.GetParameters();
@@ -370,6 +415,9 @@ namespace NineWeave {
             } catch(Exception ex) {Fail(ex);}
         }
 #if !GAMEPLAY_ONLY
+        void SceneSoundReady(Scene sceneLoaded,LoadSceneMode mode){
+            if(!probe&&enabledMode&&media!=null)media.SceneCast.PrepareStageAudio(sceneLoaded);
+        }
         static float clusterEnd;
         static int clusterSize;
         static float worldGainSum;
@@ -387,6 +435,10 @@ namespace NineWeave {
         static bool RouteHeroTable(object __0){
             var p=live;
             if(!p||!p.enabledMode||p.probe||p.media==null||!p.media.Replaced(__0))return true;
+            // Allow native voice selection, then replace the chosen sample.
+            // These tables also belong to actors playing while the hero is hidden.
+            var table=__0 as RandomAudioClipTable;
+            if(table&&table.name.IndexOf("Hornet Voice",StringComparison.OrdinalIgnoreCase)>=0)return true;
             SkippedHeroTables++;return false;
         }
         static bool RouteFootstep(object __0,AudioSource __1){
@@ -525,6 +577,7 @@ namespace NineWeave {
         }
         void OnDestroy() {
 #if !GAMEPLAY_ONLY
+            SceneManager.sceneLoaded-=SceneSoundReady;
             RemoveGuide();
 #endif
             ReleaseFeet();
@@ -541,6 +594,7 @@ namespace NineWeave {
             if(patch!=null)patch.UnpatchSelf();
         }
         void Changed(Scene previous,Scene next) {
+            captainLeavingWater=null;pendingCaptainFinish=null;
             if(probe)return;
             #if !GAMEPLAY_ONLY
             RemoveGuide();
@@ -552,9 +606,11 @@ namespace NineWeave {
             if(lessonActive)EndLesson();
             if(nativeDrink)Destroy(nativeDrink);nativeDrink=null;
             media.Detach();
+            retortSources.Clear();
+            if(enabledMode)media.SceneCast.PrepareStageAudio(next);
             if(nativeMenu!=null)nativeMenu.Close();
 #endif
-            physicalGraceUntil=counterGraceUntil=0;Reset(next.name=="Menu_Title");
+            ClearParryCover();Reset(next.name=="Menu_Title");
             #if !GAMEPLAY_ONLY
             RemoveGuide();
 #endif
@@ -564,14 +620,36 @@ namespace NineWeave {
 #if !LEGACY_MENU
         void ReleaseMenu(){}
 #endif
-        bool drinking;
+        bool drinking,antidote;
+        void SyncConditions(HeroController h,PlayerData d){
+            bool bare=d.CurrentCrestID=="Cloakless";
+            bool curse=d.IsAnyCursed,maggot=h.cState.isMaggoted;
+            if(curse==r.Parasitized&&bare==r.Confiscated&&maggot==r.Maggoted)return;
+            bool newLock=bare&&!r.Confiscated;
+            r.Conditions(curse,maggot,bare);
+            if(newLock){
+                // Do not let an already charged enhanced blade or a pending
+                // jade activation follow the confiscation into the cell.
+                fight.actions.InterruptBlade();
+                r.Holding=r.Instant=false;
+                fight.ReleaseHolds(null,true);
+                reviveAt=0;
+            }
+            if(r.GearLocked||maggot)bonusHeal=0;
+            if(r.GearLocked){
+                drinking=false;
+                if(bow.Aiming)CancelBow(false);
+            }
+        }
         long drinkStart,drinkDuration;
         bool Drink(HeroController h,long now){
+            if(r.GearLocked){drinking=false;return false;}
             if(!drinking){
                 if(!Keys.Down(KeyConfig.Drink.Value))return false;
                 if(r.Bottles<1||!h.cState.onGround||h.cState.dashing||fight.Casting||h.cState.attacking)return true;
                 if(!r.UseBottle())return true;
                 Reset(false,true);drinkStart=now;drinkDuration=r.Jade(5)?625:834;drinking=true;
+                antidote=r.Maggoted;
             }
             if(!h.cState.onGround||h.cState.dashing||h.cState.attacking||h.cState.recoiling){
                 drinking=false;return true;
@@ -581,6 +659,16 @@ namespace NineWeave {
             if(now-drinkStart>=drinkDuration){
                 drinking=false;
                 if(player.health>0){
+                    // A completed dose treats the infestation instead of
+                    // healing. This includes the dose that removes it. Use
+                    // scaled gameplay time, never the menu's wall clock.
+                    if(antidote||h.cState.isMaggoted){
+                        if(h.cState.isMaggoted&&r.TakeAntidote(Time.timeAsDouble)){
+                            h.SetIsMaggoted(false);
+                            SyncConditions(h,player);
+                        }
+                        return true;
+                    }
                     double oldInjury=r.InjuryPoints;
                     int gain=r.HealTenths(r.DrinkTenths,Progress.Limit(player)-Progress.Hp(player));if(gain>0)Progress.Heal(h,gain);
                     Bound(h);
@@ -591,15 +679,18 @@ namespace NineWeave {
             }
             return true;
         }
-        void Reset(bool all,bool keepFlow=false) {if(all)ClearSolMoves();recoilVelocity=0;drinking=false;overlapUntil=catchEnd=dashRecovery=contactGraceUntil=guardStop=0;r.Reset(all);fight.Cancel(keepFlow);CancelBow(all);if(all){fight.actions.StopFinisher();fight.ClearInjuries();reviveAt=0;bonusHeal=drainCooldown=magnetTick=0;kicked=false;}}
+        void Reset(bool all,bool keepFlow=false) {if(all){ClearSolMoves();ClearParryCover();}recoilVelocity=0;drinking=false;overlapUntil=catchEnd=dashRecovery=contactGraceUntil=guardStop=0;r.Reset(all);fight.Cancel(keepFlow);CancelBow(all);if(all){fight.actions.StopFinisher();fight.ClearInjuries();reviveAt=0;bonusHeal=drainCooldown=magnetTick=0;kicked=false;}}
         void OnApplicationFocus(bool focused) {if(!focused){fight.actions.StopFinisher();Reset(false);}}
         static bool Playing(GameManager gm) {
             return gm && gm.GameState==GameState.PLAYING && !gm.IsGamePaused() && gm.IsGameplayScene();
         }
         long dashRecovery;
         static readonly System.Reflection.FieldInfo hookField=AccessTools.Field(typeof(HeroController),"harpoonDashFSM");
+        internal static PlayMakerFSM HookController(HeroController h){
+            return hookField==null?null:hookField.GetValue(h) as PlayMakerFSM;
+        }
         internal static bool HookMotion(HeroController h){
-            var fsm=hookField==null?null:hookField.GetValue(h) as PlayMakerFSM;
+            var fsm=HookController(h);
             if(!fsm||!fsm.isActiveAndEnabled)return false;
             var clip=h.GetComponent<tk2dSpriteAnimator>();
             string anim=clip&&clip.CurrentClip!=null?clip.CurrentClip.name:"";
@@ -668,6 +759,12 @@ namespace NineWeave {
         void LateUpdate(){
             long start=clock.ElapsedMilliseconds;
             PresentFrame();
+#if !GAMEPLAY_ONLY
+            if(!probe&&media!=null){
+                bool manual=lessonActive&&(!executionStarted||lessonReturn);
+                media.SceneCast.PresentCast(enabledMode,manual?proxy:null);
+            }
+#endif
             lateCost=clock.ElapsedMilliseconds-start;
         }
         void PresentFrame(){
@@ -724,6 +821,7 @@ namespace NineWeave {
                     media.DrawMode=bow.Selected;special="拉弓";phase=Mathf.Clamp01((now-drawnAt)/(float)ArrowReleaseMs);
                 }
                 if(drinking){special="治疗";phase=Mathf.Clamp01((now-drinkStart)/(float)drinkDuration);}
+                media.Confiscated=r.Confiscated;
                 ShowSolRoll(h,ref special,ref phase);media.Show(h,special,phase);
                 if(nativeHud!=null){if(talking)nativeHud.ConcealHost();else nativeHud.Show(bow);}
             }catch(Exception e){media.Restore();Logger.LogWarning("暂停本地动作 "+e);media.Dispose();fight.actions.Cancel();}
@@ -733,7 +831,54 @@ namespace NineWeave {
         }
         GameObject blockedContact;
         int blockedFrame=-1;
-        long contactGraceUntil,guardStop,counterGraceUntil,physicalGraceUntil;
+        long contactGraceUntil,guardStop;
+        // Input and queue deadlines use the monotonic clock. Damage volumes are
+        // sampled by the physics loop, which stops for hit pause and slows on a
+        // stagger. Do not spend contact protection while that loop is frozen.
+        static long CombatStepMs {get{return (long)Math.Round(Time.fixedTimeAsDouble*1000);}}
+        struct ParryCover {
+            internal long until;
+            long lastTouch,release;
+            GameObject source;
+            internal void Begin(GameObject hit,int duration,int action){
+                lastTouch=CombatStepMs;
+                until=lastTouch+duration;
+                // Body contact can deal damage again after the configured
+                // interval. A distinct attack volume can stay enabled into
+                // the last physics step of recovery (e.g. a ground tendril).
+                // Deduplicate only that uninterrupted hit. Bound its life so
+                // standing inside a permanent damage field is never safe.
+                source=hit&&hit.GetComponent<DamageHero>()&&!BodyContact(hit)?hit:null;
+                release=until+action;
+            }
+            internal bool Covers(GameObject hit){
+                var step=CombatStepMs;
+                // A long-lived collider can report the original strike every
+                // fixed step. Reject that exact uninterrupted contact through
+                // recovery. A new projectile, a second swing after separation,
+                // or a different child of the same boss keeps its own timing.
+                if(step<release&&hit&&hit==source){
+                    if(step-lastTouch<=Math.Ceiling(Time.fixedDeltaTime*1000)+1){
+                        lastTouch=step;
+                        return true;
+                    }
+                    source=null;
+                }
+                return step<until;
+            }
+        }
+        ParryCover physicalCover,counterCover;
+        void ClearParryCover(){physicalCover=counterCover=default(ParryCover);}
+        const int CounterRepriseMs=520, KickRepriseMs=333, GuardRepriseMs=500;
+        static bool BodyContact(GameObject obj){
+            if(obj.GetComponent<HealthManager>())return true;
+            switch(obj.name){
+                case "Body Damager":case "Stomp Damager":case "Dash Collider":
+                case "Body Collider":case "Damage Collider":case "Body":
+                    return obj.GetComponentInParent<HealthManager>();
+            }
+            return false;
+        }
         static bool DashProtected(HeroController h){
             return h&&!h.cState.dead&&!h.cState.transitioning&&!h.cState.swimming&&
                 (h.cState.dashing||h.cState.airDashing||h.cState.backDashing||h.cState.shadowDashing||h.IsDashingDown()||(live&&KeyConfig.SolDash&&Time.time<live.rollTail));
@@ -760,8 +905,7 @@ namespace NineWeave {
             if(source.name=="Projectile"&&((source.transform.parent&&source.transform.parent.name=="Dock Guard Slasher")||source.scene.name=="Dock_09"))return true;
             if(source.GetComponent<TinkEffect>()&&source.layer==(int)PhysLayers.PROJECTILES)return true;
             // Void is also applied to the creature itself. Only its body is physical.
-            if(flags==DamagePropertyFlags.Void&&!source.GetComponentInParent<EnemyBullet>()&&
-               (source.GetComponent<HealthManager>()||((source.name=="Body Damager"||source.name=="Stomp Damager"||source.name=="Dash Collider"||source.name=="Body Collider"||source.name=="Damage Collider"||source.name=="Body")&&source.GetComponentInParent<HealthManager>())))return true;
+            if(flags==DamagePropertyFlags.Void&&!source.GetComponentInParent<EnemyBullet>()&&BodyContact(source))return true;
             if((flags&(DamagePropertyFlags.Flame|DamagePropertyFlags.Acid|DamagePropertyFlags.SilkAcid|
                 DamagePropertyFlags.Void|DamagePropertyFlags.Ink|DamagePropertyFlags.Salt))!=0)return false;
             // Some pool prefabs are plain ENEMY damage even though they emit a blast.
@@ -904,6 +1048,14 @@ namespace NineWeave {
             var harm=root.Find("Hero Damager");
             return harm&&FSMUtility.LocateFSM(harm.gameObject,"Multihitter");
         }
+        static bool SpikedLure(Collider2D box){
+            // A bare lure receives the nail on the pendulum itself. The spiked
+            // variant moves its receiver to the damage trigger under that body.
+            if(!(box is PolygonCollider2D)||box.name!="Spike Collider"||!box.GetComponent<DamageHero>())return false;
+            var pivot=box.attachedRigidbody;
+            return pivot&&pivot.simulated&&pivot.transform==box.transform.parent&&
+                pivot.GetComponent<TinkRigidbodyForce>()&&pivot.GetComponent<HarpoonHook>();
+        }
         static bool PropSurface(Collider2D box){
             if(box.GetComponentInParent<HealthManager>())return false;
             // The solid spore handles its own blast and respawn. Never
@@ -916,12 +1068,28 @@ namespace NineWeave {
             return box.GetComponent<ObjectBounce>()&&box.name.StartsWith("City_spot_lamp_wheeled_interactive",StringComparison.Ordinal);
         }
         static TinkEffect DownReceiver(Collider2D box){
+            // A cannonball is still a live projectile after being struck.
+            // Its own Control FSM changes direction and enemy damage on TINK DOWN.
+            // Exclude its blast, inactive pooled instances and the falling flare.
+            if(box.gameObject.layer==(int)PhysLayers.PROJECTILES){
+                var tinker=box.GetComponent<TinkEffect>();
+                if(!tinker||!tinker.isActiveAndEnabled||!tinker.IsActive||!tinker.RecoilHero||
+                   !tinker.sendDirectionalFSMEvents||!box.attachedRigidbody||!box.attachedRigidbody.simulated||
+                   downMask==null||((int)downMask.GetValue(tinker)&8)==0)return null;
+                var stop=box.GetComponent<NonBouncer>();
+                if(stop&&stop.active)return null;
+                var control=FSMUtility.LocateFSM(box.gameObject,"Control");
+                if(!control||!control.isActiveAndEnabled||control.Fsm.ActiveState==null)return null;
+                foreach(var edge in control.Fsm.ActiveState.Transitions)
+                    if(edge.EventName=="TINK DOWN")return tinker;
+                return null;
+            }
             // CogMultiHitter handles its own wound sequence, without DamageHero.
             // Only its enabled nail receiver is a spring surface, not every saw sprite.
             if(box.gameObject.layer==(int)PhysLayers.HERO_ATTACK){
                 var spin=box.GetComponent<CogMultiHitter>();
                 var saw=box.GetComponent<TinkEffect>();
-                if(!saw||(spin?!spin.isActiveAndEnabled:!FanSurface(box)&&!SplitSaw(box)&&!GrinderSurface(box)))return null;
+                if(!saw||(spin?!spin.isActiveAndEnabled:!FanSurface(box)&&!SplitSaw(box)&&!GrinderSurface(box)&&!SpikedLure(box)))return null;
                 var marker=box.GetComponent<NonBouncer>();
                 return saw&&saw.isActiveAndEnabled&&saw.IsActive&&saw.RecoilHero&&
                     (!marker||!marker.active)&&downMask!=null&&((int)downMask.GetValue(saw)&8)!=0?saw:null;
@@ -1097,13 +1265,13 @@ namespace NineWeave {
                 if(__instance==HeroController.UnsafeInstance&&damageAmount>0&&go!=__instance.gameObject&&
                    p.fight.SealDash(now)&&Playing(GameManager.UnsafeInstance)&&!__instance.controlReqlinquished&&
                    !__instance.cState.transitioning&&!__instance.cState.dead)return false;
-                if(physical&&now<p.physicalGraceUntil&&now>=p.r.GuardUntil&&
+                if(physical&&now>=p.r.GuardUntil&&p.physicalCover.Covers(go)&&
                    __instance==HeroController.UnsafeInstance&&damageAmount>0&&go!=__instance.gameObject&&
                    Playing(GameManager.UnsafeInstance)&&!__instance.controlReqlinquished){
                     if(go)BreakConch(go.GetComponentInParent<ConchProjectileCollision>());
                     return false;
                 }
-                if(now<p.counterGraceUntil&&__instance==HeroController.UnsafeInstance&&
+                if(p.counterCover.Covers(go)&&__instance==HeroController.UnsafeInstance&&
                    damageAmount>0&&go!=__instance.gameObject&&Playing(GameManager.UnsafeInstance)&&
                    !__instance.controlReqlinquished&&!__instance.cState.dead&&!__instance.cState.transitioning&&
                    !(p.r.Counter&&now>=p.r.GuardStart&&now<p.r.GuardUntil)){
@@ -1139,11 +1307,17 @@ namespace NineWeave {
                 if(normal&&now>=p.r.GuardUntil&&(__instance.cState.onGround||p.r.Skill(10))&&Control(__instance)&&
                     !p.fight.Casting&&!p.drinking&&!p.bow.Aiming&&!p.r.ChargingGuard&&!MovingSkill(__instance)&&
                     !p.atBench&&Keys.Down(KeyConfig.Guard.Value))p.fight.StartGuard(__instance,p.r,p.link,now);
+                // A swinging lure or cannonball can reach TakeDamage before GuardArea.
+                if(normal&&!p.r.Counter&&!__instance.cState.onGround&&now>=p.r.GuardStart&&now<p.r.GuardUntil&&
+                   (go.layer==(int)PhysLayers.PROJECTILES||go.layer==(int)PhysLayers.HERO_ATTACK&&go.name=="Spike Collider")&&
+                   TryPogo(__instance,go.GetComponent<Collider2D>(),now,true)){
+                    p.r.FinishPogo();p.blockedFrame=Time.frameCount;p.blockedContact=go;return false;
+                }
                 if(!physical&&!(p.r.Counter&&now<p.r.GuardUntil))return p.Incoming(__instance,ref damageAmount,now);
                 if(!p.r.Counter&&now<p.r.GuardUntil&&__instance.cState.onGround&&go&&go!=GameManager.UnsafeInstance.gameObject){
                     var source=go.GetComponent<Collider2D>();
                     if(!FrontGuard(__instance,go,source))
-                        return now>=p.physicalGraceUntil&&p.Incoming(__instance,ref damageAmount,now);
+                        return !p.physicalCover.Covers(go)&&p.Incoming(__instance,ref damageAmount,now);
                 }
                 int injuryBeforeGuard=p.r.Injury;
                 // AccurateParry transfers existing debt before seven-wound self injury.
@@ -1153,14 +1327,16 @@ namespace NineWeave {
                 if(p.r.Injury<injuryBeforeGuard)p.media.RecoverInjury();
 #endif
                 p.blockedFrame=Time.frameCount;p.blockedContact=go;
-                if(p.r.LastGuard==GuardResult.Counter)p.counterGraceUntil=now+KeyConfig.CounterProtectionMs;
-                else p.physicalGraceUntil=now+300;
                 p.guardStop=now+p.r.GuardStopMs;
-                p.BeginGuardRecoil(__instance,go);
                 var state=__instance.cState;
                 // Successful air parry owns the bounce even for a tall moving collider.
                 bool kick=p.r.LastGuard!=GuardResult.Counter&&go&&(p.r.TrialBasics||p.r.Skill(10)) && !state.onGround && !state.wallSliding && !state.wallClinging && !state.dashing &&
                     !state.swimming && !state.isHarpoonDashing;
+                bool counter=p.r.LastGuard==GuardResult.Counter;
+                int reactionMs=counter?CounterRepriseMs:kick?KickRepriseMs:GuardRepriseMs;
+                if(counter)p.counterCover.Begin(go,KeyConfig.CounterProtectionMs,reactionMs);
+                else p.physicalCover.Begin(go,300,reactionMs);
+                p.BeginGuardRecoil(__instance,go);
                 if(kick){
                     if(FromAbove(__instance,go)){
                         // Refresh aerial resources, then replace the host's crest-dependent
@@ -1186,16 +1362,15 @@ namespace NineWeave {
                             p.CounterHit(__instance,go,kick,now);
                         else if(shell)BreakConch(shell);
                     }
-                    p.fight.actions.Pose(__instance,kick?"Kick Clash":state.onGround?"Parry Clash":"Air Clash",now,kick?333:500);
+                    p.fight.actions.Pose(__instance,kick?"Kick Clash":state.onGround?"Parry Clash":"Air Clash",now,reactionMs);
                     if(p.fight.actions.Sound!=null)p.fight.actions.Sound("格挡",__instance);
                     p.Notify(kick?"太极踢反弹，回气并累积内伤":"普通格挡，回气并累积内伤");return false;
                 }
-                bool counter=p.r.LastGuard==GuardResult.Counter;
                 
 #if !GAMEPLAY_ONLY
                 p.media.GuardContact(__instance,go,true,kick);
 #endif
-                p.fight.actions.Pose(__instance,counter?"蓄力反击":kick?"Kick Clash":state.onGround?"Parry Clash":"Air Clash",now,counter?520:kick?333:500);
+                p.fight.actions.Pose(__instance,counter?"蓄力反击":kick?"Kick Clash":state.onGround?"Parry Clash":"Air Clash",now,reactionMs);
                 string cue=counter?"无量成功":go&&go.GetComponentInParent<EnemyBullet>()?"弹道格挡":kick?"空中化解":"精准格挡";
                 if(p.fight.actions.Sound!=null)p.fight.actions.Sound(cue,__instance);
                 if(counter&&go&&!go.GetComponentInParent<EnemyBullet>()){
@@ -1353,7 +1528,9 @@ namespace NineWeave {
                 #if !GAMEPLAY_ONLY
                 if(enabledMode&&NativeHud.DialogueActive()){fight.actions.StopFinisher();Reset(false);return;}
 #endif
-                if(Playing(gm)&&Time.timeScale<=0&&!h.cState.isPaused&&!h.cState.dead&&!h.cState.recoiling&&!h.cState.transitioning&&!d.isInventoryOpen&&!GenericMessageCanvas.IsActive&&(fight.actions.Applies(h,now)||fight.actions.CounterImpact(now))){
+                // Control() is false during the boss's hit-stop. Preserve the
+                // parry result and its recovery pose instead of resetting them.
+                if(Playing(gm)&&Time.timeScale<=0&&!h.cState.isPaused&&!h.cState.dead&&!h.cState.recoiling&&!h.cState.transitioning&&!d.isInventoryOpen&&!GenericMessageCanvas.IsActive&&(fight.actions.Applies(h,now)||fight.actions.GuardImpact(now))){
                     fight.actions.HitPause(now);return;
                 }
                 if(!Playing(gm) || GenericMessageCanvas.IsActive || d.isInventoryOpen){Reset(false);return;}
@@ -1362,6 +1539,7 @@ namespace NineWeave {
                 WatchHeart(h,d);
                 bool slotChanged=player!=d||scene!=s;
                 if(slotChanged){Progress.BindSession(scene,s,player==d);player=d;scene=s;KeyConfig.ProtectMovement();access=-1;atBench=false;Reset(true);}
+                SyncConditions(h,d);
                 if(h.cState.dead&&d.health<=0){Reset(true);dead=true;return;}
                 if(h.cState.hazardDeath||h.cState.hazardRespawning||h.cState.dead){Reset(false);return;}
                 #if !GAMEPLAY_ONLY
@@ -1370,7 +1548,7 @@ namespace NineWeave {
                 if(dead){Progress.RefillExtra();dead=false;atBench=false;}
                 if(enabledMode&&!introPending&&!atBench)ExitGlideForCombat(h);
                 if(!introPending&&Keys.Down(KeyConfig.Toggle.Value)&&Control(h)&&!d.atBench&&!h.cState.dashing&&!h.cState.attacking){
-                    physicalGraceUntil=counterGraceUntil=0;enabledMode=!enabledMode;ClearSolMoves();CancelBow(true);Reset(false);bonusHeal=0;reviveAt=0;
+                    ClearParryCover();enabledMode=!enabledMode;ClearSolMoves();CancelBow(true);Reset(false);bonusHeal=0;reviveAt=0;
                     if(!enabledMode){
 #if !GAMEPLAY_ONLY
                         media.Restore();
@@ -1402,8 +1580,11 @@ namespace NineWeave {
                 if(!r.Available(r.Style))r.Style=0;
                 SyncBow();
                 if(d.atBench && !atBench){Progress.RefillExtra();
-                    Reset(true);r.Bottles=r.BottleLimit;r.CommitSupplies();
-                    if(bow.Unlocked){bow.FreeRefill();SaveBow();}
+                    Reset(true);
+                    if(!r.Confiscated){
+                        r.Bottles=r.BottleLimit;r.CommitSupplies();
+                        if(bow.Unlocked){bow.FreeRefill();SaveBow();}
+                    }
                     if(d.health>0&&d.health<d.maxHealth)h.AddHealth(d.maxHealth-d.health);
                 }
                 atBench=d.atBench;
@@ -1411,6 +1592,16 @@ namespace NineWeave {
                 #if LEGACY_MENU
                 if(atBench && (Keys.Down(KeyCode.F5)||Keys.Down(KeyCode.F6))){BeginMenu(h,Keys.Down(KeyCode.F6)?1:0);return;}
 #endif
+                // Host motion can own input for longer than an entire fuse.
+                // Keep the seal on its enemy while Yi rolls, mantles or swims.
+                bool wallMove=h.cState.mantling||h.cState.wallSliding||h.cState.wallClinging||h.cState.wallScrambling;
+                bool canKeepFlow=fight.HasFlow&&!atBench&&!h.cState.transitioning&&!h.cState.isCaptured&&
+                    !h.cState.isBinding&&!h.cState.needolinPlayingMemory&&!h.cState.dead&&!h.cState.hazardDeath;
+                bool travelMove=canKeepFlow&&(wallMove||h.cState.swimming||MovingSkill(h));
+                if(canKeepFlow&&(!h.cState.isInCutsceneMovement||travelMove)){
+                    if(travelMove)fight.EndFlowMotion();
+                    fight.TickFlow(h,d,r,now);
+                }
                 if(h.cState.swimming){
                     if(r.ChargingGuard)r.StopPreparing(false);
                     if(r.Counter){r.Counter=false;r.GuardUntil=0;}
@@ -1436,9 +1627,8 @@ namespace NineWeave {
                 bool transientMove=now<dashRecovery&&!h.cState.recoiling&&!h.cState.isBinding&&!h.cState.needolinPlayingMemory;
                 if(!atBench&&((h.cState.isInCutsceneMovement&&!transientMove)||h.cState.isCaptured||h.cState.transitioning||
                     h.cState.isBinding||h.cState.needolinPlayingMemory||(h.controlReqlinquished&&!transientMove&&!h.cState.recoiling&&!h.cState.recoilFrozen))){
-                    Reset(false);return;
+                    Reset(false,canKeepFlow&&wallMove);return;
                 }
-                if(!atBench)fight.TickFlow(h,d,r,now);
                 if(!atBench)Passives(h,now);
                 if(!atBench&&Control(h))fight.actions.Tick(h,now);
                 var state=h.cState;

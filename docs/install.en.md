@@ -2,19 +2,24 @@
 
 # Install with the GitHub release
 
-For Windows x64 with both *Hollow Knight: Silksong* and *Nine Sols* installed through Steam. The 0.1.9.1 revision targets Silksong `1.1.33404` and `1.1.33502`. Other builds are unverified.
+The tested Steam builds are `1.1.33339`, `1.1.33404` and `1.1.33502`.
+
+**Xbox PC is experimental.** Browse each game in the Xbox app. Select the executable in its accessible `XboxGames` → `Content` folder. Custom libraries can be selected manually. Silksong must allow a local mod loader. Leave WindowsApps permissions unchanged. Setup reads Nine Sols assets offline without opening its game or saves. The platform handles saves and synchronization during play. Actual Store binaries, licensing and cloud saves are untested. If a conflict appears, quit without overwriting and leave `wgs` intact.
+
+**[Download 0.2.0](https://github.com/reacher123/YiSong/releases/tag/v0.2.0)** · [Xbox PC preview and verification](xbox.md)
 
 ## Pick one installation
 
 Use the release manager below for automatic dependency checks. If you prefer to manage BepInEx yourself, read [Manual install](nexus.en.md). When switching routes, uninstall the old YiSong build using its original method first.
 
+
 ## First setup
 
-1. Save and quit both games. Back up the Silksong save directory. Paste `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight Silksong` into File Explorer and copy your saves elsewhere. The mod uses your regular saves.
-2. Expand **Assets** on the [latest release](https://github.com/reacher123/YiSong/releases/latest). Choose `-en.zip` for English or `-zh.zip` for Chinese. Skip **Source code**. Extract the entire archive into a writable folder. Start `YiSong-Setup.exe` or `空洞骑士羿之歌-模组管理.exe`.
-3. Check both paths. To find an executable, browse local files for that game in Steam. Use **Browse** to select `Hollow Knight Silksong.exe` in the first row and `NineSols.exe` in the second.
-4. Choose **Install**. The manager adds missing prerequisites and prepares local data. First launch can take several minutes and briefly starts an isolated Nine Sols session. Wait until preparation finishes.
-5. Launch Silksong through Steam. Choose Classic or Max Yi in a free slot. Heal when prompted, then try <kbd>F7</kbd> once you have control.
+1. Save and quit both games. Back up the Silksong save directory. For Steam, paste `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight Silksong` into File Explorer and copy your saves elsewhere. The mod uses your regular saves.
+2. Extract the provided `-en.zip` or `-zh.zip` into a writable folder. Run `YiSong-Setup.exe` or `空洞骑士羿之歌-模组管理.exe`.
+3. Check both paths. To find an executable, browse local files for that game in your usual launcher. Use **Browse** to select `Hollow Knight Silksong.exe` in the first row and `NineSols.exe` in the second.
+4. Choose **Install**. The manager adds missing prerequisites and prepares the local cache offline. Allow a few minutes on first use.
+5. Launch Silksong from its usual launcher. Choose Classic or Max Yi in a free slot. Heal when prompted, then try <kbd>F7</kbd> once you have control.
 
 ![Both executable fields and the Install button](media/manager-en.png)
 

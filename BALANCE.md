@@ -1,4 +1,4 @@
-# Damage and timing in 0.1.9.1
+# Damage and timing in 0.2.0
 
 Sword and bow multipliers default to 1.5 and can be set from 1.0 to 2.0 in steps of 0.1. The sword setting covers the three normal cuts, the third-cut wave and Charged Strike. Sprint attacks, Skull Kick and talismans keep their own damage.
 

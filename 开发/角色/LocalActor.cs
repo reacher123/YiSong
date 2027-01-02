@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,6 +19,7 @@ namespace NineWeave {
   readonly Dictionary<string,Image> images=new Dictionary<string,Image>(StringComparer.OrdinalIgnoreCase);
   readonly Dictionary<string,Clip> clips=new Dictionary<string,Clip>(StringComparer.OrdinalIgnoreCase);
   readonly Dictionary<string,Sprite> loaded=new Dictionary<string,Sprite>(StringComparer.OrdinalIgnoreCase);
+  readonly Dictionary<string,Sprite> silhouettes=new Dictionary<string,Sprite>(StringComparer.OrdinalIgnoreCase);
   readonly List<Object> owned=new List<Object>();
   readonly List<Collider2D> overlap=new List<Collider2D>(), targets=new List<Collider2D>();
   public string LastHitDiagnostic {get;private set;}
@@ -38,6 +39,10 @@ namespace NineWeave {
    foreach(Clip x in catalog.clips)if(x!=null&&!String.IsNullOrEmpty(x.name)&&x.duration>0&&x.frames>0&&x.tracks!=null)clips[x.name]=x;
    if(!clips.ContainsKey("Idle"))throw new InvalidDataException("缺少原作待机动作");
    DrawTravelArt();
+   foreach(string hook in new[]{"GrabHookStart","GrabHookFlying"}){
+    Clip rig;if(clips.TryGetValue(hook,out rig)&&rig.sprites!=null)foreach(string file in rig.sprites)LoadSprite(file);
+   }
+   PrepareHookArt();
    // Load common movement frames before control is handed to the player.
    foreach(string name in new[]{"Idle","RunStart","Run","RunBreak","TurnAround","Jump_2_Fall","ParryDeflect_0","ParryDeflect_1","ParryDeflect_2","ParryAirSpinNormalHit","ParryCounterDeflectAttack","ParryCounterDefense","ParryCounterPrepare","5_FooAttackInitDash","5_FooAttackHit","Jump_1_Jump","Jump_3_FallLoop","Jump_4_FallToGround","AirAttack","AirAttack2","Attack","Attack2","Parry_0","Parry Air"}){
     Clip move;if(clips.TryGetValue(name,out move)&&move.sprites!=null)foreach(string file in move.sprites)LoadSprite(file);
@@ -47,7 +52,25 @@ namespace NineWeave {
    switch(key){
     case "连击1":case "平斩":return air?"AirAttack":"Attack";case "连击2":case "反手斩":return air?"AirAttack2":"Attack2";case "连击3":return PoweredThird?"Attack3 Charged":air?"AirAttack3":"Attack3";
     case "入水":return "Jump_2_Fall";case "浮水":case "游水":case "疾泳":return "Jump_3_FallLoop";
-    case "待机":case "对话":case "打开地图":case "收起地图":case "查看地图":return "Idle";case "虚弱落地":return "Jump_4_FallToGround_Weak";case "虚弱行走":return "Run_Weak";case "虚弱待机":return "Idle_Weak";case "奔跑":return "Run";case "疾跑":return "FastRun";case "行走":case "查看地图行走":return "Walk";
+    case "待机":return "Idle";case "虚弱落地":return "Jump_4_FallToGround_Weak";case "虚弱行走":return "Run_Weak";case "虚弱待机":return "Idle_Weak";case "奔跑":return "Run";case "疾跑":return "FastRun";case "行走":case "查看地图行走":return "Walk";
+    case "打开地图":case "查看地图":return "YeeHackDrone";
+    case "收起地图":return "YeeHackDroneExit";
+    case "对话":case "谈话示意":return "Interact";
+    case "侧身应答":case "背身":return "ZInteract";
+    case "回到侧身":return "ZToIdle";
+    case "进门":return "ZEnter";case "出门":return "ZExit";
+    case "抬头":case "收回仰视":return "LookingUp";
+    case "收回视线":return "LookingDown";
+    case "水中受力":return "HurtInAirKnockBack";
+    case "挑战":case "挑战收势":case "蓄满":return "Stand";
+    case "空中蓄势":return "Jump_2_Fall";
+    case "起手结印":case "蓄力":return air?"Jump_2_Fall":"Hacking";
+    case "下击起势":return "ShieldBreakAttackStart";
+    case "掷出":return air?"ThrowBomb":"Interact";
+    case "迎击突进":return "BackStabDash";
+    case "收势":return air?"Jump_2_Fall":"Stand";
+    case "强撑":return "HurtCoughBloodWeak";
+    case "虚弱起身":return "Jump_4_FallToGround_Weak";
     case "起跑":return "RunStart";case "停步":return "RunBreak";case "转身":return "TurnAround";case "起跳":case "高跳":return "Jump_1_Jump";case "下落":return "Jump_3_FallLoop";case "落地":return "Jump_4_FallToGround";case "速落":return "FastFall";case "重落地":return "FastFallToGround";case "二段跳":return "AirJump";
     case "冲刺斩":return "DodgeAttack";case "冲刺收势":return "RunBreak";case "冲刺":case "后撤":return "DashRollDodge";case "空中冲刺":return "DashRollDodgeInAir";case "格挡":return "Parry_0";case "空中格挡":return "Parry Air";case "地面化解":return "ParryDeflect_"+deflectIndex;case "踢化解":return "ParryAirSpinNormalHit";case "空防接触":return "Parry Air";case "精准格挡":return air?"ParryAirSpinNormalHit":"ParryDeflect_0";
     case "无量防御":return "ParryCounterDefense";case "蓄力反击":return "ParryCounterDeflectAttack";case "无量准备":case "无量蓄满":return "ParryCounterPrepare";case "蓄力斩":return air?"AirChargeAttack":"AttackCharged";case "贴中":return "5_FooAttackHit";case "贴符":return air?"5_FooAttack_Air":"5_FooAttackInitDash";case "引爆":return "5_FooExplodeAll_一氣貫通";case "踢颅击":return "JumpSpinKick";case "踢中":return "JumpSpinKickNormalHitted";case "上斩":return "AirAttackUp";case "下斩":return "ShieldBreakAttack_DropLoop";
@@ -57,7 +80,33 @@ namespace NineWeave {
     case "注气":return "5_FooCharging 收放自如";case "蓄气引爆":return "5_FooChargeExplode";
     case "一气送气":return "5_FooExplodeAll_一氣貫通";
     case "符咒收势":return air?"FooExplodeRecoveryInAir":"FooExplodeRecovery";
-    case "被抓":return "HurtGrabbed";case "钩索起手":return "GrabHookStart";
+    case "被抓":return "HurtGrabbed";case "钩索起手":case "钩索出手":return "GrabHookStart";
+    case "钩索收势":case "钩索接环":return "GrabHookFlying";
+    case "悬环":return "Rope_Idle";case "转环":return "Rope_TurnAround";case "脱环":return "Jump_1_Jump";
+    case "单膝":case "跪下":case "跪起":case "俯卧":return "GetUp";
+    case "跪坐":return "SavePointStay";case "背身跪下":return "SavePointEnter";
+    case "滑行":return "Crouch";
+    case "起立":return "Stand";
+    case "倒下":return "LieDownFromAir";
+    case "伏地":return "LieDownLoop";
+    case "仰起":case "撑起":return "GetUp";
+    case "负伤":return "HurtNotMove";
+    case "翻跌":return "HurtLargeFallStart_空中被打後翻";
+    case "脱身翻越":return "DashRollDodgeInAir";
+    case "转向远处":return "ZInteract";case "转回正面":return "ZExit";
+    case "回首":return "TurnAround";
+    case "俯行":return "Run_Weak";
+    case "摆弄":return "Interact";case "借力跃起":return "Jump_1_Jump";
+    case "挣脱":return "ParriedKnockback";case "迎战":return "Parry_0";
+    case "笼中蜷身":case "笼中左倾":case "笼中右倾":return "Crouch";
+    case "笼中挣动":return "HurtGrabbed";case "随笼坠落":return "HurtGrabbedFromTop";
+    case "破笼翻落":return "2_HurtInAirFallLoop";case "破笼倒地":return "LieDownFromAir";
+    case "破笼伏地":return "LieDownLoop";case "破笼起身":return "GetUp";
+    case "泡蛆噬丝":case "寄生收身":case "寄生抱元":return "HurtNotMove";
+    case "寄生松手":return "Jump_4_FallToGround_Weak";
+    case "虚弱起步":return "RunStart Weak";case "虚弱停步":return "RunBreak Weak";
+    case "虚弱翻滚":return "DashRollDodge_Weak";case "虚弱空翻":return "DashRollDodgeInAir_Weak";
+    case "虚弱仰视":return "LookedUpLoop";case "虚弱俯视":return "LookedDownLoop";
     case "上冲蓄势":return "LookingUp";case "上冲起跃":return "GrabHookFlying";case "上冲飞升":return "GrabHookFlying";
     case "上冲收势":return "Jump_2_Fall";case "上冲触顶":return "HurtInAirKnockBack";
     case "乘风升空":case "展斗篷":case "收斗篷":case "斗篷滑翔":return "HangInAir";
@@ -121,8 +170,12 @@ namespace NineWeave {
    public float angle;
   }
   public ContactFrame Contact(string name,float age,int layer){
+   Clip clip;clips.TryGetValue("Contact/"+name,out clip);
+   return Contact(clip,name,age,layer);
+  }
+  ContactFrame Contact(Clip clip,string name,float age,int layer){
    var result=new ContactFrame{scale=Vector3.one,color=Color.white};
-   Clip clip;if(!clips.TryGetValue("Contact/"+name,out clip)||age>=clip.duration)return result;
+   if(clip==null||age>=clip.duration)return result;
    int frame=(int)(age*60);
    foreach(var t in clip.tracks){
     if(t.node!=layer||t.values.Length<t.width||t.width<1)continue;
@@ -203,11 +256,20 @@ namespace NineWeave {
    sr.transform.localPosition=swimOrigin+Vector3.up*(cut*.01f*sr.transform.localScale.y);
    root.transform.position+=Vector3.up*(hero.transform.position.y-.42f-sr.bounds.min.y);
   }
-  Sprite LoadSprite(string file){
-   if(String.IsNullOrEmpty(file))return null;Sprite s;if(loaded.TryGetValue(file,out s))return s;Image info;if(!images.TryGetValue(file,out info))return null;
+  Sprite LoadSprite(string file){return LoadSprite(file,false);}
+  Sprite LoadSprite(string file,bool white){
+   var cache=white?silhouettes:loaded;
+   if(String.IsNullOrEmpty(file))return null;Sprite s;if(cache.TryGetValue(file,out s))return s;Image info;if(!images.TryGetValue(file,out info))return null;
    FileInfo f=new FileInfo(Path.Combine(folder,file));if(!f.Exists||f.Length>16*1024*1024)return null;Texture2D t=new Texture2D(2,2,TextureFormat.RGBA32,false);owned.Add(t);
-   if(!ImageConversion.LoadImage(t,File.ReadAllBytes(f.FullName),true))return null;t.wrapMode=TextureWrapMode.Clamp;t.filterMode=FilterMode.Bilinear;
-   s=Sprite.Create(t,new Rect(0,0,t.width,t.height),Vector2.zero,100,0,SpriteMeshType.FullRect);s.name=file;loaded[file]=s;owned.Add(s);return s;
+   if(!ImageConversion.LoadImage(t,File.ReadAllBytes(f.FullName),!white))return null;t.wrapMode=TextureWrapMode.Clamp;t.filterMode=FilterMode.Bilinear;
+   if(white){
+    // The memory finish is a white cutout. Only its few body frames need an
+    // alpha mask. Release CPU pixels immediately and leave the live actor intact.
+    var px=t.GetPixels32();
+    for(int i=0;i<px.Length;i++)px[i]=new Color32(255,255,255,px[i].a);
+    t.SetPixels32(px);t.Apply(false,true);
+   }
+   s=Sprite.Create(t,new Rect(0,0,t.width,t.height),Vector2.zero,100,0,SpriteMeshType.FullRect);s.name=file;cache[file]=s;owned.Add(s);return s;
   }
   float[] units;
   Vector3[] originCorrection;
@@ -226,6 +288,8 @@ namespace NineWeave {
    }
    root=new GameObject("羿 · 原作层级动画");parts=new GameObject[catalog.nodes.Length];renderers=new SpriteRenderer[parts.Length];hitShapes=new Collider2D[parts.Length][];basePos=new Vector3[parts.Length];baseScale=new Vector3[parts.Length];baseRot=new Quaternion[parts.Length];baseColor=new Color[parts.Length];baseActive=new bool[parts.Length];
    for(int i=0;i<parts.Length;i++){Node n=catalog.nodes[i];parts[i]=new GameObject(String.IsNullOrEmpty(n.path)?"SpriteHolder":Path.GetFileName(n.path));parts[i].transform.SetParent(n.parent>=0?parts[n.parent].transform:root.transform,false);parts[i].transform.localPosition=basePos[i]=V(n.position,Vector3.zero)*units[i]+originCorrection[i];parts[i].transform.localRotation=baseRot[i]=Q(n.rotation);parts[i].transform.localScale=baseScale[i]=V(n.scale,Vector3.one);baseColor[i]=C(n.color);baseActive[i]=n.active;if(!String.IsNullOrEmpty(n.sprite)&&(n.path??"").IndexOf("LightMask",StringComparison.OrdinalIgnoreCase)<0){var surface=new GameObject("原作图像");surface.transform.SetParent(parts[i].transform,false);SpriteRenderer r=surface.AddComponent<SpriteRenderer>();renderers[i]=r;r.sprite=n.active?LoadSprite(n.sprite):null;r.enabled=n.enabled;r.color=baseColor[i];r.sortingLayerID=basis.sortingLayerID;r.sortingOrder=basis.sortingOrder+n.order;r.flipX=n.flipX;r.flipY=n.flipY;r.gameObject.layer=basis.gameObject.layer;}
+    if(n.path=="Effect_Attack")bladeArt=i;
+    if(n.path=="HitBoxManager")bladeShape=i;
     if(n.path=="HitBoxManager/JumpSpinKick"){
      // The installed rig uses a radius 22 circle on both kick objects. Older indexes only kept polygons.
      var circle=parts[i].AddComponent<CircleCollider2D>();circle.radius=22f*units[i];circle.isTrigger=true;circle.enabled=false;
@@ -237,13 +301,22 @@ namespace NineWeave {
      hitShapes[i]=shapes.ToArray();
     }
    }
-   var box=hero.GetComponent<Collider2D>();scale=(box?box.bounds.size.y:2f)*100f/Mathf.Max(1,catalog.referenceHeight)*1.08f;
+   var box=hero.GetComponent<Collider2D>();var height=box?box.bounds.size.y:0f;
+   scale=(height>.2f?height:2f)*100f/Mathf.Max(1,catalog.referenceHeight)*1.08f;
   }
   bool[] explicitEnabled,animatedSprite;
   readonly HashSet<int> dirtyNodes=new HashSet<int>();
   bool initializedPose;
   int chargedImage=-1;
-  public bool PoweredThird,PoweredBlade;
+  public bool PoweredThird,PoweredBlade,Confiscated;
+  int bladeArt=-1,bladeShape=-1;
+  bool shortSword;
+  void ShortenBlade(int index){
+   if(index<0)return;
+   var s=baseScale[index];
+   parts[index].transform.localScale=new Vector3(s.x*Rules.PrisonReach,s.y*Rules.PrisonReach,s.z);
+   dirtyNodes.Add(index);
+  }
   bool swingAir;
   int deflectIndex=-1;
   float deflectPhase;
@@ -428,6 +501,29 @@ namespace NineWeave {
   int previousSwordFrame=-1;
   float swordAt;
   public string SwordEffect {get;private set;}
+  SpriteRenderer cagedBody;
+  int bodyLayer,bodyOrder;
+  internal void LeaveCage(){
+   if(cagedBody){cagedBody.sortingLayerID=bodyLayer;cagedBody.sortingOrder=bodyOrder;}
+   cagedBody=null;
+  }
+  internal bool ShowInCage(HeroController hero,Renderer basis,Renderer dummy,string pose,string host,float phase){
+   Vector3 foot=dummy.transform.TransformPoint(new Vector3(0,-.99f,.025f));
+   if(!Show(hero,null,pose,host,phase,false,basis,foot))return false;
+   if(bodyIndex<0||!renderers[bodyIndex])return false;
+   if(!cagedBody){
+    cagedBody=renderers[bodyIndex];bodyLayer=cagedBody.sortingLayerID;bodyOrder=cagedBody.sortingOrder;
+    // The player normally renders above props. Here the front grille must
+    // occlude him and the rear grille must remain behind him.
+    cagedBody.sortingLayerID=dummy.sortingLayerID;cagedBody.sortingOrder=dummy.sortingOrder;
+   }
+   // Follow the swinging cage, with the feet just above the bottom bar.
+   var joint=root.transform;
+   joint.rotation=dummy.transform.rotation;
+   joint.localScale*=.94f;
+   joint.position=foot-joint.up*(catalog.floorOffset*.01f*scale*.94f);
+   return true;
+  }
   public bool Show(HeroController hero,string special,string category,string host,float phase,bool restart,Renderer basis,Vector3 foot,bool? facingOverride=null){
    if(catalog==null||!hero||!basis)return false;bool air=!hero.cState.onGround;
    // Ground contact during a swing must not switch clips at the same normalized frame.
@@ -459,7 +555,7 @@ namespace NineWeave {
     float time=stage=="Charged"?Mathf.Repeat(age-25f/60,fx.duration):age;
     sf=stage=="Charging"?Mathf.RoundToInt(phase*(fx.frames-1)):Mathf.Min(fx.frames-1,(int)(time*60));
    }
-   bool once=key=="TurnAround"||key=="RunBreak"||key=="RunStart";
+   bool once=key=="TurnAround"||key=="RunBreak"||key=="RunStart"||key=="RunStart Weak"||key=="RunBreak Weak";
    float ratio=!charging&&special!=null&&phase>=0?Mathf.Clamp01(phase):clip.loop&&!once?Mathf.Repeat(elapsed,1):Mathf.Clamp01(elapsed);
    int frame=Mathf.Clamp(Mathf.FloorToInt(ratio*Mathf.Max(0,clip.frames-1)+.0001f),0,Mathf.Max(0,clip.frames-1));
    // Both bow preparations reach their held pose at frame 70. The long tail is a hold and exit.
@@ -472,9 +568,17 @@ namespace NineWeave {
    Clip healEffect,internalEffect;
    int recovery=EffectFrame("0_Effect Player Healing",recoveryAt,out healEffect);
    int injury=EffectFrame("0_Effect_Internal Heal 恢復內傷",internalAt,out internalEffect);
-   if(changed||sf!=previousSwordFrame||frame!=shownFrame||recovery!=lastRecovery||injury!=lastInternal){
+   bool shortened=Confiscated&&(special=="连击1"||special=="连击2"||special=="连击3"||special=="蓄力斩"||special=="冲刺斩"||
+       travel=="贴墙出剑"||travel=="贴墙二剑"||travel=="平斩"||travel=="反手斩");
+   if(changed||shortened!=shortSword||sf!=previousSwordFrame||frame!=shownFrame||recovery!=lastRecovery||injury!=lastInternal){
     previousSwordFrame=sf;SwordEffect=null;
     Apply(clip,frame);shownFrame=frame;
+    shortSword=shortened;
+    if(shortened){
+     // Both root groups share the same hand pivot in the source rig.
+     // Leave the body, root motion, talisman, kick and travel unchanged.
+     ShortenBlade(bladeShape);ShortenBlade(bladeArt);
+    }
     // AirAttack2 activates B without a sprite curve. Only borrow B's own
     // matching 20-frame sequence, never the ground body or attack collider.
     Clip second;
@@ -523,11 +627,13 @@ namespace NineWeave {
     for(int i=0;i<renderers.Length;i++)if(i!=bodyIndex&&renderers[i]&&renderers[i].enabled&&renderers[i].sprite&&renderers[i].color.a>.01f&&parts[i].activeInHierarchy)ActiveLayers++;
    }
    bool face=facingOverride??hero.cState.facingRight;
+   if(travel=="笼中左倾"||travel=="笼中右倾")face=travel=="笼中右倾";
    if(!facingOverride.HasValue&&OnWallClip(key)&&hero.touchingWallL!=hero.touchingWallR)face=hero.touchingWallR;
    root.transform.position=foot-new Vector3(0,catalog.floorOffset*.01f*scale,0);
    root.transform.localScale=new Vector3(face?scale:-scale,scale,scale);
    root.transform.localRotation=Quaternion.identity;root.SetActive(true);
    PresentTravel(hero,travel,key,host,phase,foot,face);
+   PresentHook(hero,travel,host,face,frame);
    if(special==null&&(category=="浮水"||category=="游水"||category=="疾泳"||category=="入水"))SurfaceFrame(hero);
    SourceClip=key;SourceFrame=bodyIndex>=0&&renderers[bodyIndex].sprite?renderers[bodyIndex].sprite.name:null;return true;
   }
@@ -613,9 +719,9 @@ namespace NineWeave {
    corpseView.transform.position=corpseBox.bounds.center;
    corpseView.transform.localScale=Vector3.one*scale;
   }
-  public void Hide(){foreach(var sr in shellBursts)if(sr)sr.forceRenderingOff=false;shellBursts.Clear();if(collected)Object.Destroy(collected);deflecting=false;deflectIndex=-1;RestoreCorpse();swordState=SwordEffect=null;HealVisible=false;recoveryAt=internalAt=-100;if(root)root.SetActive(false);SourceClip=SourceFrame=lastKey=null;shownFrame=-1;ActiveLayers=0;}
-  public void Detach(){lastTravel=null;capeView=needleView=null;RestoreSwimFrame();RestoreCorpse();dirtyNodes.Clear();initializedPose=false;nocked=null;if(root)Object.Destroy(root);root=null;bodyIndex=shownFrame=-1;parts=null;renderers=null;hitShapes=null;lastKey=null;targets.Clear();overlap.Clear();}
-  public void Dispose(){Detach();foreach(Object o in owned)if(o)Object.Destroy(o);owned.Clear();loaded.Clear();images.Clear();clips.Clear();catalog=null;}
+  public void Hide(){EndHook(false);foreach(var sr in shellBursts)if(sr)sr.forceRenderingOff=false;shellBursts.Clear();if(collected)Object.Destroy(collected);deflecting=false;deflectIndex=-1;RestoreCorpse();swordState=SwordEffect=null;HealVisible=false;recoveryAt=internalAt=-100;if(root)root.SetActive(false);SourceClip=SourceFrame=lastKey=null;shownFrame=-1;ActiveLayers=0;}
+  public void Detach(){EndHook(true);lastTravel=null;capeView=needleView=null;RestoreSwimFrame();RestoreCorpse();dirtyNodes.Clear();initializedPose=false;nocked=null;if(root)Object.Destroy(root);root=null;bodyIndex=shownFrame=-1;parts=null;renderers=null;hitShapes=null;lastKey=null;targets.Clear();overlap.Clear();}
+  public void Dispose(){Detach();foreach(Object o in owned)if(o)Object.Destroy(o);owned.Clear();loaded.Clear();silhouettes.Clear();images.Clear();clips.Clear();catalog=null;}
  }
 }
 

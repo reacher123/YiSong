@@ -1,12 +1,12 @@
 # YiSong · 空洞骑士羿之歌
 
-**Silk YiSong @VERSION@ - Input Fix**
+**Silk YiSong @VERSION@ · Offline preparation test build / 离线准备测试版**
 
-贴符起手时保留原来的气力显示，等动作结束再一次扣除。贴空或提前取消仍耗一气。喝药或无量反击收招时，可以提前按住格挡。等羿站稳、蓄满，再松开反击。短按后松手不会自动反击。
+本次测试覆盖贴符受击后的瞬起、硬直期间的格挡保护和特殊状态。首次使用本包请重新运行 Prepare.py，旧版指引里的五个选项已经改为三个。准备时不会启动《九日》或操作其存档。
 
-Qi stays visible through the talisman dash and charge. The meter updates once when the move ends. A miss or early cancel still costs one Qi. Hold Parry while healing or recovering from Unbounded Counter to start the next charge as soon as Yi is ready. Release at full charge. A quick tap during recovery will not trigger another counter.
+This build changes Quick Rise after a hit during talisman use, parry protection during staggers and status effects. Run the included Prepare.py once, even after an upgrade. The offline reader asks for three files and never starts Nine Sols or opens its saves.
 
-**Windows x64 · Steam · Single player · English / 简体中文**
+**Windows x64 · Steam · Xbox PC experimental / Xbox PC 实验支持 · English / 简体中文**
 
 Bring Yi’s parries, talismans and bow into Silksong. Switch back to Hornet with F7. Classic ties Yi’s abilities to exploration. Max Yi unlocks Yi’s kit at the start while Hornet keeps her own progression.
 
@@ -16,9 +16,10 @@ Bring Yi’s parries, talismans and bow into Silksong. Switch back to Hornet wit
 
 ## Requirements / 环境
 
-- Hollow Knight Silksong 1.1.33404 or 1.1.33502 and a local Steam copy of Nine Sols. Other versions are unverified.
-- Close both games and back up saves. Silksong uses normal saves. Remove a previous standalone YiSong installation with its own manager first. Never load both editions.
-- 关闭两款游戏，备份正式存档。支持《丝之歌》上述两个版本，需同时安装 Steam 版《九日》。旧独立安装版请先用原管理器卸载，不能并存。
+- Install both games locally. Silksong builds 1.1.33339, 1.1.33404 and 1.1.33502 are supported on Steam. Xbox PC (Game Pass / Microsoft Store) requires accessible game files and a working Silksong mod loader. Xbox cloud saves and actual store binaries have not been tested. Do not change anything under WindowsApps or wgs.
+- Close both games, back up your Silksong saves, and remove any existing standalone YiSong installation with its manager first. Load only one copy.
+- 本机需安装两款游戏，关闭后备份《丝之歌》存档。Steam 版支持上述三个版本。Xbox PC 需要可读的游戏目录和能运行的《丝之歌》模组环境，尚未实测商店游戏和云存档。不要改动 WindowsApps 或 wgs。已装管理器版请先用原管理器卸载，避免重复加载。
+
 - Install these packages and their dependencies through Thunderstore. 手动安装同样需要以下前置及其依赖。
   - [BepInExPack_Silksong 5.4.2304](https://thunderstore.io/c/hollow-knight-silksong/p/BepInEx/BepInExPack_Silksong/v/5.4.2304/)
   - [SilksongPrepatcher 1.3.0](https://thunderstore.io/c/hollow-knight-silksong/p/silksong_modding/SilksongPrepatcher/v/1.3.0/)
@@ -36,14 +37,14 @@ Close both games. Replace the old plugins/YiSong folder, keeping your config, sa
 1. Use your mod manager or copy the entire `plugins/YiSong` directory into `BepInEx/plugins`. If your manager omits support files, extract the original ZIP outside the game and use its `Prepare` folder.
 2. Install 64-bit Python 3.14 with Tk and the py launcher. Download [wwiser.pyz v20260808](https://github.com/bnnm/wwiser/releases/tag/v20260808) and [vgmstream-win64.zip r2168](https://github.com/vgmstream/vgmstream/releases/tag/r2168) from the authors. Keep both files intact.
 3. Open PowerShell in `plugins/YiSong/Prepare` and run the commands below. The first two commands create a separate environment and install Python libraries from PyPI. Skip those two on subsequent runs.
-4. The third command opens five numbered file dialogs. Select one file and click Open in each dialog. Use Alt + Tab if a window is behind PowerShell. Use a clean Windows x64 BepInEx pack for both loader files. The script checks the two archives, compiles local helpers with Windows .NET Framework, and briefly starts Nine Sols in an isolated session. It temporarily places Doorstop in the Nine Sols folder and removes it on exit. Existing Nine Sols loaders can block this step. Keep both games closed until **Ready**.
-5. Launch the modded profile or start Steam for manual installs. Check `BepInEx/LogOutput.log` if YiSong is missing.
+4. The last command opens three dialogs. Pick the files listed below in order. Keep the ZIP intact. Wait for **Ready**. No BepInEx or Doorstop file from Nine Sols is needed. The reader checks both tools and compiles a local helper with .NET Framework.
+5. Launch Silksong through its usual platform or the modded profile. Check BepInEx/LogOutput.log if YiSong is missing. Use an empty slot for your first test.
 
 1. 用管理器安装，或手动将整个 `plugins/YiSong` 放进 `BepInEx/plugins`。若管理器没有保留脚本，另将原 ZIP 解压到可写目录，用里面的 `Prepare` 文件夹。
 2. 安装带 Tk 和 py 启动器的 64 位 Python 3.14。按上方两个链接下载指定版本的 wwiser 和 vgmstream，保持原文件，不解压。
 3. 在 `plugins/YiSong/Prepare` 文件夹打开 PowerShell，执行下面三行。前两行创建独立环境并从 PyPI 安装依赖，只需执行一次。
-4. 第三行运行后会弹出五个编号窗口。每个窗口选一个文件，点「打开」进入下一步。窗口被遮挡时按 Alt + Tab 找到它。两个加载器文件请来自干净的 64 位 BepInEx 包。脚本会核对音频工具，在本机编译辅助程序并短暂启动隔离的《九日》。期间会临时放置 Doorstop 加载器，结束后移除。若《九日》已有加载器，准备会停止。请勿手动启动游戏，等待显示“准备完成”。
-5. 从管理器启动相应配置，手动安装可从 Steam 启动。若没有羿的菜单，检查 `BepInEx/LogOutput.log` 和前置安装情况。
+4. 第三行会依次打开三个窗口，按下表选择文件。最后一项直接选 ZIP，等待“准备完成”。脚本会核对工具并用 .NET Framework 编译辅助程序。《九日》目录无需安装 BepInEx 或 Doorstop。
+5. 从原平台或已启用插件的配置启动《丝之歌》。没有羿的菜单时检查 BepInEx/LogOutput.log 和前置。初次测试请使用空槽。
 
 ```powershell
 py -3.14 -m venv "$env:LOCALAPPDATA\YiSong\venv"
@@ -53,11 +54,9 @@ py -3.14 -m venv "$env:LOCALAPPDATA\YiSong\venv"
 
 | # | File / 文件 | Location / 来源 |
 |---|---|---|
-| 1 | NineSols.exe | Nine Sols / 九日安装目录 |
-| 2 | BepInEx.dll | BepInEx/core |
-| 3 | winhttp.dll | Next to BepInEx / 和 BepInEx 文件夹并列 |
-| 4 | wwiser.pyz | v20260808 |
-| 5 | vgmstream-win64.zip | r2168 |
+| 1 | NineSols.exe | Nine Sols / 九日安装目录，Xbox PC 选择 XboxGames/Nine Sols/Content |
+| 2 | wwiser.pyz | v20260808 |
+| 3 | vgmstream-win64.zip | r2168 |
 
 ## Controls / 默认按键
 

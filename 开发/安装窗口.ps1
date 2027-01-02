@@ -46,6 +46,29 @@ if($English){
  $form.Controls|ForEach-Object {$control=$_;switch($control.Text){'丝之歌'{$control.Text='Silksong'} '九日'{$control.Text='Nine Sols'} '浏览…'{$control.Text='Browse…'}}}
  $scan.Text='Rescan';$uninstall.Text='Uninstall…';$install.Text='Install';$update.Text='Update'
 }
+$verified=$false
+if($xgpTrial){
+ $form.Text+="   ·   Xbox PC"
+ $versionLabel.Text=L "XGP 测试   $release" "Xbox PC test   $release"
+ $form.ClientSize=[Drawing.Size]::new(730,473)
+ $verify=Add-Field Button (L '离线自检' 'Verify') 286 328 110 42
+ $report=Add-Field TextBox '' 27 383 671 64
+ $report.Multiline=$true;$report.ReadOnly=$true;$report.Height=64
+ $report.Text=L '先选两个程序，点「离线自检」。只生成本机缓存，不写入游戏目录或存档。' 'Choose both games and select Verify. This prepares a local cache without changing game files or saves.'
+ $verify.Add_Click({
+  $timer.Stop();$form.Enabled=$false
+  $script:verified=$false
+  $report.Text=L '正在离线准备本机资源，首次可能需要几分钟…' 'Reading local assets offline. The first run can take a few minutes.'
+  $form.Refresh()
+  try{
+   $probe=Test-OfflineAssets $box.Text $src.Text
+   $script:verified=$probe.Passed
+   $report.Text=$probe.Report
+   $resultText=if($probe.Passed){L '自检通过。还未验证实际启动或云存档。' 'Offline check passed. Launch and cloud sync remain untested.'}else{L '自检未通过。可复制上方报告反馈。' 'Check failed. Copy the status line above to report it.'}
+   $report.AppendText([Environment]::NewLine+$resultText)
+  }finally{$form.Enabled=$true;Refresh-Setup;$timer.Start()}
+ })
+}
 function Sync-Buttons{
  $running=[bool](Get-Process 'Hollow Knight Silksong' -ErrorAction SilentlyContinue)
  $busy.Text=if($running){'游戏运行中，仅供查看。正常退出游戏后将自动恢复操作。'}else{''}
@@ -53,7 +76,12 @@ function Sync-Buttons{
  $mode=$status.Tag
  $install.Enabled=!$running -and $mode -eq 'Install' -and $src.Text.Length -gt 0
  $update.Enabled=!$running -and $mode -eq 'Update'
- $uninstall.Enabled=!$running -and $mode -in 'Update','Current'
+ $uninstall.Enabled=!$running -and $mode -in 'Update','Current','RemoveOnly'
+ if($xgpTrial){
+  $verify.Enabled=!$running -and $box.Text.Length -gt 0 -and $src.Text.Length -gt 0
+  $install.Enabled=$install.Enabled -and $script:verified
+  $update.Enabled=$update.Enabled -and $script:verified
+ }
 }
 function Refresh-Setup{
  $status.Tag='Error'
@@ -63,16 +91,21 @@ function Refresh-Setup{
  }catch{$status.Text=$_.Exception.Message}
  $src.Enabled=$b2.Enabled=$true
  $notice.Text=switch($status.Tag){
-  'Install' {'安装时补齐缺少的前置和中文 ModMenu。启动 Steam 后共用游戏存档，首次安装将从本机九日生成缓存，可能需要数分钟。'}
+  'Install' {'补齐缺少的前置和中文 ModMenu。首次离线读取《九日》资源需要几分钟，不会启动《九日》。游玩时沿用原平台存档。'}
   'Update' {'更新前自动备份旧插件和清单。保留改键、存档、显示设置及其他模组。'}
-  'Current' {'通过 Steam 启动游戏。卸载按本机安装清单执行，保留存档和原有模组。'}
+  'Current' {'从原平台启动游戏。卸载按本机安装清单执行，保留存档和原有模组。'}
+  'RemoveOnly' {'已停用安装和更新。仍可按原清单卸载。'}
   default {'请核对游戏路径和本机安装清单。'}
  }
  if($English){$notice.Text=switch($status.Tag){
- 'Install' {'Select both games. First setup prepares local data and may take several minutes. Includes ModMenu without the Chinese translation.'}
- 'Current' {'Launch from Steam. Your existing saves and mods are shared.'}
+ 'Install' {'Select both games. Offline preparation may take a few minutes. It reads local assets without launching Nine Sols. ModMenu is included.'}
+ 'Current' {'Launch Silksong as usual. Your platform saves and existing mods are shared.'}
+ 'RemoveOnly' {'Install and update are disabled. The original receipt can still be used to uninstall.'}
  'Update' {'Update the plugin or change the Nine Sols folder. Settings are backed up first.'}
  default {'Check game paths and the installation record.'}}}
+ if($status.Tag -in 'Install','Update','Current' -and ((Test-XboxPath $box.Text) -or (Test-XboxPath $src.Text))){
+  $notice.Text=L 'Xbox PC 仍待真机验证。选择 XboxGames 中可写的 Content 目录。准备时不启动《九日》。游玩时仍由原平台保存和同步。' 'Xbox PC is experimental. Use the accessible Content folder. Setup never starts Nine Sols. Silksong still uses platform saves and sync.'
+ }
  Sync-Buttons
 }
 function Start-Operation($op){
@@ -98,8 +131,12 @@ $scan.Add_Click({
  if(!$src.Text -or !(Test-Path -LiteralPath $src.Text)){$src.Text=Find-GameExe $donor}
  Refresh-Setup
 })
-$box.Add_TextChanged({Refresh-Setup})
-$src.Add_TextChanged({Refresh-Setup})
+function Reset-Check{
+ if($xgpTrial){$script:verified=$false;$report.Text=L '路径已变更，请重新自检。' 'Paths changed. Run Verify again.'}
+ Refresh-Setup
+}
+$box.Add_TextChanged({Reset-Check})
+$src.Add_TextChanged({Reset-Check})
 $install.Add_Click({Start-Operation Install})
 $update.Add_Click({Start-Operation Update})
 $uninstall.Add_Click({Start-Operation Remove})

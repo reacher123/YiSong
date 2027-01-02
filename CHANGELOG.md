@@ -1,3 +1,31 @@
+# 0.2.0
+
+## 海湾、特殊状态与战斗恢复 / Bay, status effects and recovery
+
+- 普通格挡、太极踢与无量反击的保护按战斗时间计算。敌人硬直、停帧和慢动作不再提前耗尽保护。同一道卷须持续碰到羿时不会在收招末尾再扣一次血。普通格挡和太极踢仍只保护物理伤害。
+- 幽影教学与处决按场地台面逐帧对齐脚底。羿会压低身体收招、抬手挡光并起身。仪式、载具与记忆场景会跟随各自的原生动画阶段。
+- 行云流水命中后，爬墙、冲刺或离开平台都能继续引爆。气力仍在贴符动作结束时结算。
+- 修复贴符受击后用瞬起脱身却无法再操作的问题。现在由游戏完成受击收尾，落地后可以直接起跳、接剑。补换了独立音效表中的重伤喊声。
+- 补齐劫掠者堡垒带刺悬球的反弹交互。修复蓝血船长在水面连续硬直后无法落海、低水位回不到甲板，以及场外遭受致命攻击后无法结算的情况。
+- 飞针使用羿的钩索动作、蝶形索头和命中闪光。命中、牵引、耗丝和取消规则沿用原游戏。新特效需要重新准备本机素材，旧缓存仍可显示索线。
+- 替换幽影处决、深渊入水及进入战场时的下落、记忆剪影、笼中挣扎和遇险回位等实时场景的人物层。两段之间的潜入动画保持原样。深渊携蕾丝起跳时保留同伴。预录视频保持原样。
+- 寄生期间，喝药和弓箭上锁，气力上限最多三格。泡蛆期间每两次有效回气获得一格气，五秒内喝完两瓶药可清除泡蛆，两瓶都不回血。牢狱没收装备期间暂时停用弓箭、药瓶和玉石，普攻与乾坤剑保留六成攻击范围和一半伤害。解除对应状态后恢复能力和原配装。
+- 补充实时动作、虚弱与对白语音，保留过场视频、环境声和配角声音。切回大黄蜂后恢复原有表现。
+- 两种安装方式都离线读取《九日》资源。准备步骤不再启动《九日》或向其目录写入加载器。Steam 支持 1.1.33339、1.1.33404 和 1.1.33502。Xbox PC 为实验支持，尚未实测商店版本和云存档。请勿改动 wgs。
+
+### English
+
+- Guard, Tai-Chi Kick and Unbounded Counter protection now follows combat time through staggers, hit-stop and slow motion. An uninterrupted hit from a lingering tendril no longer deals damage again at the end of recovery. Guard and Tai-Chi Kick still only protect against physical attacks.
+- Yi's feet now follow the bridge during the Phantom tutorial and finisher. He braces for the flash and rises as it fades. Ritual, travel and memory poses follow the host animation cues.
+- Water Flow stays on its target after a wall slide, dash or departure from a platform. Qi is still charged when the casting motion ends.
+- Fixed a loss of control when dashing out of hit recoil during a talisman cast. The game now finishes its recovery sequence before returning control. Heavy wound cries from the shared sound bank also use Yi's voice.
+- Fixed bounces on spiked hanging lures in the fort. The captain can fall again after consecutive water staggers, reach the deck from low water and finish the fight on deck after a lethal hit outside the arena.
+- Clawline uses Yi's grappling poses, a flying butterfly and a contact flash. Targeting, movement, silk cost and cancels are unchanged. Prepare local assets again to see the new effects. Older caches still show the tether.
+- Added live character replacements for the Phantom finisher, the dive from the shore and the fall into the arena, memory silhouettes, cage escape and hazard recoveries. The underwater sequence remains unchanged on both visits. Lace stays visible during the final ascent. Pre-rendered videos are untouched.
+- A curse locks the bow and pipe and caps Qi at three. While infested, every two successful Qi gains restore one charge. Finish two drinks within five seconds to clear the infestation. Neither drink heals. Confiscation temporarily disables the bow, pipe and jades and scales both sword attacks to 60% reach and 50% damage. The original loadout returns afterwards.
+- Added live poses and voice cues for story actions, weakness and dialogue. Movie audio, ambience and NPC voices are preserved. Switching to Hornet restores the original presentation.
+- Both installation paths now read local assets offline without launching Nine Sols or placing a loader in its folder. Steam builds 1.1.33339, 1.1.33404 and 1.1.33502 are supported. Xbox PC support is experimental. The Store binaries and Xbox cloud saves remain untested. Leave wgs untouched.
+
 # 0.1.9.1
 
 ## 贴符与无量修复 / Combat input fix

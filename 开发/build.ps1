@@ -1,4 +1,4 @@
-﻿param([switch]$English,[switch]$Installed,[switch]$LegacyMenu,[string]$Common='D:\steam\steamapps\common')
+﻿param([switch]$English,[switch]$Installed,[switch]$LegacyMenu,[string]$Common=(Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Steam\steamapps\common'))
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $h=Join-Path $Common "Hollow Knight Silksong"
@@ -35,7 +35,7 @@ if($English){
 $src+="$local\本机接入.cs"
 New-Item -ItemType Directory -Force 临时\角色 |Out-Null
 if($LegacyMenu){$refs+='/define:LEGACY_MENU';$src+='开发\Relay.cs';$out='临时\NineWeave.dll'}
-& $csc /noconfig /nostdlib /nologo /codepage:65001 /target:library @refs "/out:$out" @src "$local\KeyConfig.cs" 开发\弓箭\BowRules.cs 开发\弓箭\BowProgress.cs 开发\弓箭\BowRuntime.cs 开发\弓箭\BowProjectiles.cs /resource:开发\山海9000.png,NineWeave.Guide.png /resource:开发\向导补字.png,NineWeave.GuideGlyph.png "$local\Guide.cs" "$local\Mod.cs" "$native\融合菜单.cs" "$native\原作HUD.cs" 开发\角色\ActorMotion.cs 开发\角色\ActorRig.cs 开发\角色\ActorAudio.cs 开发\角色\LocalActor.cs 开发\角色\Traversal.cs 开发\SolMotion.cs 开发\Effects.cs 开发\Progress.cs 开发\Fight.cs 开发\Actions.cs 开发\Frames.cs 开发\Media.cs
+& $csc /noconfig /nostdlib /nologo /codepage:65001 /target:library @refs "/out:$out" @src "$local\KeyConfig.cs" 开发\弓箭\BowRules.cs 开发\弓箭\BowProgress.cs 开发\弓箭\BowRuntime.cs 开发\弓箭\BowProjectiles.cs /resource:开发\山海9000.png,NineWeave.Guide.png /resource:开发\向导补字.png,NineWeave.GuideGlyph.png "$local\Guide.cs" "$local\Mod.cs" "$native\融合菜单.cs" "$native\原作HUD.cs" 开发\角色\ActorMotion.cs 开发\角色\ActorRig.cs 开发\角色\ActorAudio.cs 开发\角色\LocalActor.cs 开发\角色\SceneActors.cs 开发\角色\Grapple.cs 开发\角色\Traversal.cs 开发\SolMotion.cs 开发\Effects.cs 开发\Progress.cs 开发\Fight.cs 开发\Actions.cs 开发\Frames.cs 开发\Media.cs
 if($LASTEXITCODE){throw '模组编译失败'}
 
 if($LegacyMenu){& "$PSScriptRoot\编译启动器.ps1" -Common $Common}
